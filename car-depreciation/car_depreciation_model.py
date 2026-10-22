@@ -59,25 +59,102 @@ MILEAGE_CMAP = LinearSegmentedColormap.from_list("mileage", BLUE_RAMP)
 # ============================================================================
 # 1. LOADING
 # ============================================================================
+def _to_number(series: pd.Series) -> pd.Series:
+    """
+    Coerce a column typed by a human into numbers.
+
+    Copying a price off a listing gives "£7,995" and a mileage gives "58,000".
+    Left as strings, the first comparison in this function raises
+    "'<=' not supported between instances of 'str' and 'int'" — a pandas
+    traceback that says nothing about the real problem. Strip the currency
+    symbols, thousands separators and stray spaces first.
+    """
+    if pd.api.types.is_numeric_dtype(series):
+        return series
+    cleaned = (series.astype(str)
+               .str.replace(r"[£$€,\s]", "", regex=True)
+               .str.replace(r"(?i)(miles|mi|k)$", "", regex=True)
+               .str.strip())
+    return pd.to_numeric(cleaned, errors="coerce")
+
+
+def _tidy_text(series: pd.Series) -> pd.Series:
+    """
+    Trim and collapse whitespace so 'Petrol ' and 'Petrol' are one value.
+
+    Missing values are left missing: a bare .astype(str) would turn them into
+    the literal string "nan" and invent a category.
+    """
+    cleaned = (series.astype(str)
+               .str.replace(r"\s+", " ", regex=True)
+               .str.strip())
+    return cleaned.where(series.notna(), series)
+
+
+def _merge_case_variants(series: pd.Series) -> Tuple[pd.Series, Dict[str, str]]:
+    """
+    Fold spellings that differ only by case onto the most common one.
+
+    Without this, 'Volkswagen Golf', 'volkswagen golf' and 'VOLKSWAGEN GOLF'
+    are three different cars, and a 30-car sample silently becomes three
+    10-car groups that are each too small to fit.
+    """
+    counts = series.value_counts()
+    canonical: Dict[str, str] = {}
+    for value in counts.index:
+        key = str(value).casefold()
+        canonical.setdefault(key, str(value))      # value_counts is ordered by frequency
+    mapping = {str(v): canonical[str(v).casefold()] for v in counts.index}
+    merged = {k: v for k, v in mapping.items() if k != v}
+    return series.map(mapping).fillna(series), merged
+
+
 def load_astra_csv(path: str = DATA_PATH, verbose: bool = True) -> pd.DataFrame:
     """
-    Read the sample CSV and keep only rows the model can actually use.
+    Read the CSV and keep only rows the model can actually use.
 
     Real listing exports contain rows that will silently poison a fit: a price
-    of £1 for an advert placeholder, a six-digit mileage typo, a blank age. The
-    same guards are applied here so that swapping in real data does not require
-    rewriting this function.
+    of £1 for an advert placeholder, a six-digit mileage typo, a blank age. So
+    does anything typed by hand: "£7,995" instead of 7995, a trailing space
+    after a trim name. Both are handled here so that swapping in real data does
+    not require rewriting this function.
     """
     # keep_default_na=False matters here: pandas treats the literal string
     # "None" as missing by default, which would silently turn every
     # "None" service history into a NaN and invent a phantom category.
     df = pd.read_csv(path, keep_default_na=False,
                      na_values=["", "NA", "N/A", "NaN", "null", "NULL"])
+    df.columns = [str(c).strip() for c in df.columns]
+
+    notes: List[str] = []
+
+    # Tidy text before anything groups on it. Test for "not numeric" rather
+    # than "is object": pandas may hand back its string dtype here, and an
+    # `== object` check silently skips every text column.
+    for col in df.columns:
+        if not pd.api.types.is_numeric_dtype(df[col]):
+            df[col] = _tidy_text(df[col])
+    for col in ["model"] + CATEGORICAL_COLS:
+        if col in df.columns:
+            df[col], merged = _merge_case_variants(df[col])
+            for frm, to in merged.items():
+                notes.append(f"treated {col} '{frm}' as '{to}'")
+
+    # Coerce anything numeric that a human may have typed with symbols.
+    for col in [AGE_COL, MILEAGE_COL, PRICE_COL, "reg_year",
+                "original_list_gbp", "former_keepers", "avg_annual_mileage"]:
+        if col in df.columns:
+            before = df[col]
+            df[col] = _to_number(before)
+            if not pd.api.types.is_numeric_dtype(before):
+                bad = int(df[col].isna().sum() - pd.isna(before).sum())
+                if bad > 0:
+                    notes.append(f"{bad} value(s) in '{col}' were not numbers")
 
     # Hand-collected listings carry a registration year, not an age. Derive it
     # so a real spreadsheet needs one fewer column typed out by hand.
     if AGE_COL not in df.columns and "reg_year" in df.columns:
-        df[AGE_COL] = VALUATION_YEAR - pd.to_numeric(df["reg_year"], errors="coerce")
+        df[AGE_COL] = VALUATION_YEAR - df["reg_year"]
 
     required = [AGE_COL, MILEAGE_COL, PRICE_COL]
     missing = [c for c in required if c not in df.columns]
@@ -91,17 +168,22 @@ def load_astra_csv(path: str = DATA_PATH, verbose: bool = True) -> pd.DataFrame:
 
     def drop(mask: pd.Series, why: str) -> None:
         nonlocal df
+        mask = mask.fillna(False).astype(bool)
         n = int(mask.sum())
         if n:
             reasons[why] = n
             df = df.loc[~mask].copy()
 
-    drop(df[required].isna().any(axis=1), "missing age, mileage or price")
+    drop(df[required].isna().any(axis=1), "missing or unreadable age, mileage or price")
     drop(df[PRICE_COL] <= 0, "price not positive")
     drop(df[PRICE_COL] < 300, "price below £300 (placeholder advert)")
     drop(df[MILEAGE_COL] < 0, "negative mileage")
     drop(df[MILEAGE_COL] > 300_000, "mileage above 300,000 (likely typo)")
     drop(df[AGE_COL] < 0, "negative age")
+
+    # A duplicated index breaks the positional lookups the fit relies on, and
+    # pd.concat of two files is the usual way one arrives.
+    df = df.reset_index(drop=True)
 
     # Model works in units of 10,000 miles so that b lands on a readable scale.
     df["mileage_10k"] = df[MILEAGE_COL] / 10_000.0
@@ -114,13 +196,20 @@ def load_astra_csv(path: str = DATA_PATH, verbose: bool = True) -> pd.DataFrame:
         print(f"Loaded {path}: {len(df)} of {n_start} rows usable")
         for why, n in reasons.items():
             print(f"  dropped {n}: {why}")
+        for note in notes:
+            print(f"  {note}")
+        if df.empty:
+            print("  nothing usable left")
+            return df
         print(f"  age {df[AGE_COL].min():.0f}-{df[AGE_COL].max():.0f} yrs | "
               f"mileage {df[MILEAGE_COL].min():,.0f}-{df[MILEAGE_COL].max():,.0f} | "
               f"price £{df[PRICE_COL].min():,.0f}-£{df[PRICE_COL].max():,.0f}")
-        corr = df[AGE_COL].corr(df[MILEAGE_COL])
-        print(f"  corr(age, mileage) = {corr:.3f}", end="")
-        print("  <- age and mileage are separable" if abs(corr) < 0.95
-              else "  <- WARNING: too collinear to separate age from mileage")
+        if len(df) >= 5:
+            corr = df[AGE_COL].corr(df[MILEAGE_COL])
+            if pd.notna(corr):
+                print(f"  corr(age, mileage) = {corr:.3f}", end="")
+                print("  <- age and mileage are separable" if abs(corr) < 0.95
+                      else "  <- WARNING: too collinear to separate age from mileage")
     return df
 
 
@@ -198,6 +287,13 @@ class AstraDepreciationModel:
         if len(df) < len(self.CORE_PARAMS):
             raise ValueError(f"Need at least {len(self.CORE_PARAMS)} rows, got {len(df)}.")
 
+        # The per-level lookups below address rows by position, which pandas
+        # refuses on a duplicated index ("Reindexing only valid with uniquely
+        # valued Index objects"). pd.concat of two files is the usual way one
+        # arrives, so normalise rather than fail.
+        if not df.index.is_unique:
+            df = df.reset_index(drop=True)
+
         age = df[AGE_COL].to_numpy(dtype=float)
         miles = df["mileage_10k"].to_numpy(dtype=float)
         price = df[PRICE_COL].to_numpy(dtype=float)
@@ -240,8 +336,11 @@ class AstraDepreciationModel:
         self.train_ = df.copy()
         pred = self.predict(df)
         resid = price - pred
+        # R² is undefined when every price is the same: the denominator is zero
+        # and the result was coming out as -inf rather than "not applicable".
+        total_var = float(np.sum((price - price.mean()) ** 2))
         self.metrics_ = {
-            "R2": 1 - np.sum(resid ** 2) / np.sum((price - price.mean()) ** 2),
+            "R2": (1 - np.sum(resid ** 2) / total_var) if total_var > 0 else float("nan"),
             "MAE": mean_absolute_error(price, pred),
             "MAPE": mean_absolute_percentage_error(price, pred) * 100,
             "RMSE": float(np.sqrt(np.mean(resid ** 2))),

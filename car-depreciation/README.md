@@ -158,6 +158,7 @@ though the packages are installed.
 | `analyse_real_listings.py` | Same comparison on real listings you collect. |
 | `data/real_listings_template.csv` | Fill this in from AutoTrader. |
 | `build_samples.py` | Regenerates both datasets. Seeded, so they reproduce exactly. |
+| `test_model.py` | Regression tests. `python test_model.py` or `pytest -q`. |
 | `data/vauxhall_astra_market_sample.csv` | Astra sample, 100 cars. |
 | `data/vw_golf_market_sample.csv` | Golf sample, 100 cars. |
 | `data/combined_market_sample.csv` | Both, with a `model` column. |
@@ -175,6 +176,14 @@ model.predict_car(age=3, mileage=30_000, trim="GS", fuel="Petrol",
                   service_history="Full", seller_type="Franchise dealer")
 # -> 15362.0
 ```
+
+## Messy input is handled
+
+The loader is built for data typed by hand, not just clean exports. It reads
+`£7,995` and `58,000` as numbers, folds `Golf`, `golf ` and `GOLF` into one
+car, keeps the literal string `None` as a service-history category rather than
+a missing value, and reports every row it drops and every spelling it merges.
+Run `python test_model.py` to check all of that still holds.
 
 ## Known limitations
 
