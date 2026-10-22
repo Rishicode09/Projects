@@ -32,8 +32,17 @@ from sklearn.model_selection import cross_val_score
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import make_pipeline
 
+try:
+    from read_statement import StatementError, read_statement
+except ImportError:
+    print("Missing file: read_statement.py", file=sys.stderr)
+    print("  This script needs read_statement.py in the same folder.\n"
+          "  Extract the whole cashflow_ml folder and run it from there.",
+          file=sys.stderr)
+    raise SystemExit(1) from None
+
 # Printed on every run so you can tell which copy of the file you are running.
-VERSION = "1.6 (charts + summary window)"
+VERSION = "1.7 (hardened CSV reading)"
 
 BASE_DIR = Path(__file__).resolve().parent
 OUTPUT_DIR = BASE_DIR / "output"
@@ -66,18 +75,14 @@ RULES: list[tuple[str, tuple[str, ...], str]] = [
 # ---------------------------------------------------------------------------
 def load_ledger(csv_path: Path) -> pd.DataFrame:
     """Read the bank CSV into a tidy, signed ledger."""
-    df = pd.read_csv(csv_path)
-    df.columns = [c.strip().lower().replace(" ", "_") for c in df.columns]
+    rows, warnings = read_statement(csv_path)
+    for warning in warnings:
+        print(f"  note: {warning}", file=sys.stderr)
 
-    df["date"] = pd.to_datetime(df["date"], dayfirst=True, format="%d/%m/%Y")
-    for col in ("paid_in", "paid_out"):
-        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0.0)
-
-    for col in ("description", "counterparty", "property", "document"):
-        df[col] = df[col].fillna("").astype(str).str.strip()
+    df = pd.DataFrame(rows)
+    df["date"] = pd.to_datetime(df["date"])
 
     # Bookkeeping convention: money in is positive, money out is negative.
-    df["amount"] = df["paid_in"] - df["paid_out"]
     df["direction"] = np.where(df["amount"] >= 0, "CASH IN", "CASH OUT")
     df["month"] = df["date"].dt.to_period("M")
     df["property"] = df["property"].replace("", "UNALLOCATED / COMPANY-WIDE")
@@ -106,16 +111,24 @@ def seed_labels(df: pd.DataFrame) -> pd.Series:
 # 3. Unsupervised: discover the recurring transaction streams
 # ---------------------------------------------------------------------------
 def cluster_streams(df: pd.DataFrame, n_clusters: int | None = None) -> pd.Series:
-    """TF-IDF + KMeans over the narratives to find repeating payment streams."""
+    """TF-IDF + KMeans over the narratives to find repeating payment streams.
+
+    Falls back to grouping by the description itself when the wording carries
+    nothing to learn from -- a handful of rows, or narratives made entirely of
+    common words. Clustering is a convenience here, not the answer; refusing
+    to produce a report because it cannot run would be the wrong trade.
+    """
     if n_clusters is None:
         # One cluster per distinct narrative pattern, capped for small files.
         n_clusters = min(8, df["text"].nunique())
 
-    vectoriser = TfidfVectorizer(stop_words="english", ngram_range=(1, 2), min_df=1)
-    features = vectoriser.fit_transform(df["text"])
-
-    model = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
-    labels = model.fit_predict(features)
+    try:
+        vectoriser = TfidfVectorizer(stop_words="english", ngram_range=(1, 2), min_df=1)
+        features = vectoriser.fit_transform(df["text"])
+        model = KMeans(n_clusters=max(1, n_clusters), random_state=42, n_init=10)
+        labels = model.fit_predict(features)
+    except ValueError:
+        return df["description"].replace("", "UNDESCRIBED").rename("stream")
 
     # Name each cluster after its most common narrative, so the output is
     # readable to a bookkeeper rather than "cluster 3".
@@ -135,6 +148,17 @@ def classify_categories(df: pd.DataFrame) -> tuple[pd.Series, float]:
     seeds = seed_labels(df)
     train = df.loc[seeds.notna()]
     y = seeds.loc[seeds.notna()]
+
+    # Nothing matched a keyword, so there is nothing to learn from. Say so by
+    # labelling every line Uncategorised rather than failing: a statement full
+    # of unfamiliar wording is a reason to add rules, not to produce nothing.
+    if train.empty:
+        predicted = pd.Series(
+            np.where(df["amount"] >= 0, "Uncategorised income",
+                     "Uncategorised expense"),
+            index=df.index, name="category",
+        )
+        return predicted, float("nan")
 
     pipeline = make_pipeline(
         TfidfVectorizer(stop_words="english", ngram_range=(1, 2)),
@@ -730,13 +754,23 @@ def build_charts_figure(df: pd.DataFrame, figsize: tuple[float, float] = (11.2, 
         df.loc[df["direction"] == "CASH OUT"]
         .groupby("category")["paid_out"].sum().sort_values()
     )
-    bars = ax3.barh(costs.index, costs.to_numpy(), color=C_OUT, height=0.62)
-    ax3.bar_label(bars, labels=[f"£{v:,.0f}" for v in costs], padding=4,
-                  fontsize=8, color=C_MUTED)
-    ax3.set_xlim(0, costs.max() * 1.3)
+    if costs.empty:
+        # An all-income statement has nothing to draw here. Say so rather than
+        # setting an axis limit from an empty series, which is NaN.
+        ax3.text(0.5, 0.5, "No payments in this period", ha="center",
+                 va="center", transform=ax3.transAxes, fontsize=10,
+                 color=C_MUTED)
+        ax3.set_xticks([])
+        ax3.set_yticks([])
+    else:
+        bars = ax3.barh(costs.index, costs.to_numpy(), color=C_OUT, height=0.62)
+        ax3.bar_label(bars, labels=[f"£{v:,.0f}" for v in costs], padding=4,
+                      fontsize=8, color=C_MUTED)
+        ax3.set_xlim(0, float(costs.max()) * 1.3)
     ax3.set_title("Cash out by category", fontsize=10,
                   fontweight="bold", color=C_TEXT, loc="left")
-    _style_axes(ax3, money_on="x")
+    if not costs.empty:
+        _style_axes(ax3, money_on="x")
 
     # 4. How income becomes the result -- a bridge from income down to net.
     income = df["paid_in"].sum()
@@ -754,10 +788,14 @@ def build_charts_figure(df: pd.DataFrame, figsize: tuple[float, float] = (11.2, 
     heights.append(net)
     colours.append(C_RESULT if net >= 0 else C_LOSS)
 
+    # Scale from the tallest bar: income alone is zero on an all-expense
+    # statement, which makes the axis limits NaN.
+    headroom = max([b + h for b, h in zip(bottoms, heights)] + [1.0])
+
     positions = np.arange(len(names))
     ax4.bar(positions, heights, bottom=bottoms, color=colours, width=0.62)
     for pos, bottom, height in zip(positions, bottoms, heights):
-        ax4.text(pos, bottom + height + income * 0.025, money_short(height),
+        ax4.text(pos, bottom + height + headroom * 0.025, money_short(height),
                  ha="center", fontsize=8, color=C_MUTED)
     ax4.axhline(0, color=C_AXIS, linewidth=1)
     # Wrap rather than truncate, or the tick labels lose their ends.
@@ -766,7 +804,7 @@ def build_charts_figure(df: pd.DataFrame, figsize: tuple[float, float] = (11.2, 
         [textwrap.fill(n, 12) for n in names],
         rotation=45, ha="right", fontsize=7.5,
     )
-    ax4.set_ylim(0, income * 1.2)
+    ax4.set_ylim(0, headroom * 1.2)
     ax4.set_title(
         f"Income to {'profit' if net >= 0 else 'loss'}: {money(net)}",
         fontsize=10, fontweight="bold", color=C_TEXT, loc="left",
@@ -1136,7 +1174,11 @@ def main(argv: list[str]) -> int:
         return 1
 
     print(f"Reading {csv_path}\n")
-    df = load_ledger(csv_path)
+    try:
+        df = load_ledger(csv_path)
+    except StatementError as problem:
+        print(f"Could not read {csv_path.name}:\n  {problem}", file=sys.stderr)
+        return 1
     df["stream"] = cluster_streams(df)
     df["category"], accuracy = classify_categories(df)
     df["unusual"] = flag_anomalies(df)

@@ -21,7 +21,6 @@ Run:
 
 from __future__ import annotations
 
-import csv
 import sqlite3
 import sys
 from datetime import datetime
@@ -54,6 +53,10 @@ try:
     from find_statement import collect_csvs  # noqa: E402
 except ImportError:
     _need("find_statement.py")
+try:
+    from read_statement import StatementError, read_statement  # noqa: E402
+except ImportError:
+    _need("read_statement.py")
 
 DB_PATH = BASE_DIR / "cashflow.db"
 
@@ -120,16 +123,6 @@ DROP TABLE IF EXISTS counterparty;
 DROP TABLE IF EXISTS category;
 """
 
-def to_number(value: str) -> float:
-    """Blank cells in a bank CSV mean zero, not missing."""
-    return float(value) if value.strip() else 0.0
-
-
-def read_rows(csv_path: Path) -> list[dict[str, str]]:
-    with csv_path.open(newline="", encoding="utf-8-sig") as handle:
-        return list(csv.DictReader(handle))
-
-
 def get_or_create(cursor, table: str, columns: str, values: tuple,
                   cache: dict, key: str) -> int:
     """Look an id up, inserting the row the first time we see it."""
@@ -159,7 +152,9 @@ def get_or_create(cursor, table: str, columns: str, values: tuple,
 
 def load_file(cursor, csv_path: Path) -> tuple[int, int, list[str]]:
     """Load one CSV. Returns (inserted, skipped_as_duplicate, unmatched)."""
-    rows = read_rows(csv_path)
+    rows, warnings = read_statement(csv_path)
+    for warning in warnings:
+        print(f"    note: {warning}", file=sys.stderr)
     counterparties: dict[str, int] = {}
     categories: dict[str, int] = {}
     loaded_at = datetime.now().isoformat(timespec="seconds")
@@ -167,18 +162,17 @@ def load_file(cursor, csv_path: Path) -> tuple[int, int, list[str]]:
     unmatched: list[str] = []
 
     for row in rows:
-        name = row["counterparty"].strip()
+        name = row["counterparty"]
         counterparty_id = get_or_create(
             cursor, "counterparty", "name", (name,), counterparties, name
         )
 
-        paid_in = to_number(row["paid in"])
-        paid_out = to_number(row["paid out"])
-        txn_date = datetime.strptime(row["date"].strip(), "%d/%m/%Y").date()
+        paid_in, paid_out = row["paid_in"], row["paid_out"]
+        txn_date = row["date"]
 
-        category_name, kind = categorise(row["description"], paid_in - paid_out)
+        category_name, kind = categorise(row["description"], row["amount"])
         if category_name.startswith("Uncategorised"):
-            unmatched.append(row["description"].strip())
+            unmatched.append(row["description"])
         category_id = get_or_create(
             cursor, "category", "name, kind", (category_name, kind),
             categories, category_name,
@@ -196,11 +190,11 @@ def load_file(cursor, csv_path: Path) -> tuple[int, int, list[str]]:
             """,
             (
                 txn_date.isoformat(),
-                row["description"].strip(),
+                row["description"],
                 counterparty_id,
                 category_id,
-                row["property"].strip() or None,
-                row["document"].strip() or None,
+                row["property"] or None,
+                row["document"] or None,
                 paid_in,
                 paid_out,
                 paid_in - paid_out,
@@ -230,7 +224,12 @@ def build(csv_paths: list[Path], db_path: Path, reset: bool) -> None:
 
         needs_a_rule: list[str] = []
         for csv_path in csv_paths:
-            inserted, skipped, unmatched = load_file(cursor, csv_path)
+            try:
+                inserted, skipped, unmatched = load_file(cursor, csv_path)
+            except StatementError as problem:
+                print(f"  {csv_path.name}: SKIPPED\n    {problem}",
+                      file=sys.stderr)
+                continue
             note = f", {skipped} already present" if skipped else ""
             print(f"  {csv_path.name}: {inserted} new{note}")
             needs_a_rule.extend(unmatched)

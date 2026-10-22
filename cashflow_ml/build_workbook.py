@@ -44,6 +44,10 @@ try:
     from find_statement import explain_missing, find_csv
 except ImportError:
     _need("find_statement.py")
+try:
+    from read_statement import StatementError, read_statement
+except ImportError:
+    _need("read_statement.py")
 
 BASE_DIR = Path(__file__).resolve().parent
 OUTPUT = BASE_DIR / "output" / "cashflow_workbook.xlsx"
@@ -67,11 +71,11 @@ CATEGORY_RULES = keyword_rows()
 DB_PATH = BASE_DIR / "sql" / "cashflow.db"
 
 
-def read_csv(path: Path) -> list[dict[str, str]]:
-    import csv
-
-    with path.open(newline="", encoding="utf-8-sig") as handle:
-        return list(csv.DictReader(handle))
+def read_csv(path: Path) -> list[dict]:
+    rows, warnings = read_statement(path)
+    for warning in warnings:
+        print(f"  note: {warning}", file=sys.stderr)
+    return rows
 
 
 def read_database(db_path: Path) -> list[dict[str, str]]:
@@ -95,15 +99,14 @@ def read_database(db_path: Path) -> list[dict[str, str]]:
 
     return [
         {
-            # The database stores dates as yyyy-mm-dd; the rest of this file
-            # expects the dd/mm/yyyy the bank exports.
-            "date": datetime.strptime(date, "%Y-%m-%d").strftime("%d/%m/%Y"),
+            "date": datetime.strptime(date, "%Y-%m-%d").date(),
             "description": description,
             "counterparty": counterparty,
             "property": property_ref or "",
             "document": document_ref or "",
-            "paid in": str(paid_in or ""),
-            "paid out": str(paid_out or ""),
+            "paid_in": paid_in or 0.0,
+            "paid_out": paid_out or 0.0,
+            "amount": (paid_in or 0.0) - (paid_out or 0.0),
         }
         for (date, description, counterparty, property_ref, document_ref,
              paid_in, paid_out) in rows
@@ -238,16 +241,14 @@ def build_transactions(sheet, rows: list[dict[str, str]]) -> int:
 
     for index, record in enumerate(rows):
         row = first + index
-        date = datetime.strptime(record["date"].strip(), "%d/%m/%Y")
-
-        sheet.cell(row=row, column=1, value=date).number_format = DATE
-        sheet.cell(row=row, column=2, value=record["description"].strip())
-        sheet.cell(row=row, column=3, value=record["counterparty"].strip())
+        sheet.cell(row=row, column=1, value=record["date"]).number_format = DATE
+        sheet.cell(row=row, column=2, value=record["description"])
+        sheet.cell(row=row, column=3, value=record["counterparty"])
         sheet.cell(row=row, column=4,
-                   value=record["property"].strip() or "Company-wide")
-        sheet.cell(row=row, column=5, value=record["document"].strip())
-        sheet.cell(row=row, column=6, value=number(record["paid in"]))
-        sheet.cell(row=row, column=7, value=number(record["paid out"]))
+                   value=record["property"] or "Company-wide")
+        sheet.cell(row=row, column=5, value=record["document"])
+        sheet.cell(row=row, column=6, value=record["paid_in"])
+        sheet.cell(row=row, column=7, value=record["paid_out"])
 
         # Signed amount: money in positive, money out negative.
         sheet.cell(row=row, column=8, value=f"=F{row}-G{row}")
@@ -545,8 +546,7 @@ def categories_in_data(rows: list[dict[str, str]]) -> tuple[list[str], list[str]
     income: list[str] = []
     expense: list[str] = []
     for record in rows:
-        amount = number(record["paid in"]) - number(record["paid out"])
-        name, kind = categorise(record["description"], amount)
+        name, kind = categorise(record["description"], record["amount"])
         bucket = income if kind == "income" else expense
         if name not in bucket:
             bucket.append(name)
@@ -555,15 +555,12 @@ def categories_in_data(rows: list[dict[str, str]]) -> tuple[list[str], list[str]
 
 def build(rows: list[dict[str, str]], output: Path, source: str) -> None:
     income_lines, expense_lines = categories_in_data(rows)
-    months = sorted({
-        datetime.strptime(r["date"].strip(), "%d/%m/%Y").strftime("%Y-%m")
-        for r in rows
-    })
+    months = sorted({r["date"].strftime("%Y-%m") for r in rows})
     companies = sorted(
-        {r["counterparty"].strip() for r in rows},
+        {r["counterparty"] for r in rows},
         key=lambda name: -sum(
-            number(r["paid in"]) + number(r["paid out"])
-            for r in rows if r["counterparty"].strip() == name
+            r["paid_in"] + r["paid_out"]
+            for r in rows if r["counterparty"] == name
         ),
     )
 
@@ -621,7 +618,12 @@ def main(argv: list[str]) -> int:
         explain_missing(positional, BASE_DIR, Path(__file__).name)
         return 1
     print(f"Reading {csv_path}")
-    build(read_csv(csv_path), OUTPUT, csv_path.name)
+    try:
+        rows = read_csv(csv_path)
+    except StatementError as problem:
+        print(f"Could not read {csv_path.name}:\n  {problem}", file=sys.stderr)
+        return 1
+    build(rows, OUTPUT, csv_path.name)
     return 0
 
 
