@@ -1,0 +1,21 @@
+<!-- Password reset email. Paste into Supabase: Authentication → Emails → Reset Password. -->
+<table width="100%" cellpadding="0" cellspacing="0" style="background:#f4f5fb;padding:32px 12px;font-family:'Plus Jakarta Sans',Segoe UI,Arial,sans-serif;color:#1f2433">
+  <tr><td align="center">
+    <table width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border:1px solid #e8eaf3;border-radius:16px;padding:32px">
+      <tr><td style="font-weight:700;font-size:16px;padding-bottom:22px">
+        <span style="display:inline-block;width:30px;height:30px;line-height:30px;border-radius:9px;background:#5b5bd6;color:#fff;text-align:center;font-size:15px;vertical-align:middle">&#9638;</span>
+        <span style="vertical-align:middle;padding-left:8px">Parts Inventory</span>
+      </td></tr>
+      <tr><td style="font-size:22px;font-weight:700;padding-bottom:8px">Create a new password</td></tr>
+      <tr><td style="font-size:15px;line-height:1.55;color:#6b7189;padding-bottom:24px">
+        Someone asked to reset the password for <strong style="color:#1f2433">{{ .Email }}</strong>. Click the button to choose a new one.
+      </td></tr>
+      <tr><td style="padding-bottom:24px">
+        <a href="{{ .ConfirmationURL }}" style="display:inline-block;background:#5b5bd6;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 22px;border-radius:12px">Reset password</a>
+      </td></tr>
+      <tr><td style="font-size:13px;line-height:1.55;color:#6b7189;border-top:1px solid #e8eaf3;padding-top:18px">
+        The link works once and expires in 1 hour. If you didn't ask for this, you can ignore this email and your password won't change.
+      </td></tr>
+    </table>
+  </td></tr>
+</table>

@@ -1,0 +1,16 @@
+# Minimal Supabase CLI config; anything not set uses the CLI defaults.
+project_id = "parts-inventory"
+
+[db.seed]
+enabled = true
+sql_paths = ["./seed.sql"]
+
+[auth]
+site_url = "http://localhost:3000"
+# People are added by an admin in Supabase, not by public sign-up.
+enable_signup = false
+
+# Branded password reset email (used by the local Supabase CLI; paste the same HTML into the dashboard for the hosted project).
+[auth.email.template.recovery]
+subject = "Reset your Parts Inventory password"
+content_path = "./supabase/templates/recovery.html"

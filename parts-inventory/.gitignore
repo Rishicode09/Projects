@@ -1,0 +1,8 @@
+node_modules/
+.next/
+.env
+.env.local
+*.tsbuildinfo
+next-env.d.ts
+# Screenshots, videos and zips from Claude (kept out of the repo)
+Claude outputs/
