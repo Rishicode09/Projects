@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="serika">
+<html lang="en" data-palette="serika">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -15,7 +15,7 @@
   // Apply the saved theme before first paint so there is no colour flash.
   try {
     var t = JSON.parse(localStorage.getItem('typing-test') || '{}').theme;
-    if (/^(serika|dracula|nord|botanical)$/.test(t)) document.documentElement.dataset.theme = t;
+    if (/^(serika|dracula|nord|botanical)$/.test(t)) document.documentElement.dataset.palette = t;
   } catch (e) {}
 </script>
 <style>
@@ -35,15 +35,15 @@
   --gutter: 68px;    /* spare room at the right edge for extra letters; JS sets whole cells */
   --fade: 150ms;
 }
-[data-theme="dracula"] {
+[data-palette="dracula"] {
   --bg: #282a36; --sub: #6272a4; --text: #f8f8f2; --caret: #bd93f9;
   --error: #ff5555; --error-extra: #a63a44; --pill: #21222c;
 }
-[data-theme="nord"] {
+[data-palette="nord"] {
   --bg: #2e3440; --sub: #6b7a94; --text: #d8dee9; --caret: #88c0d0;
   --error: #d0707a; --error-extra: #8a4a54; --pill: #272c36;
 }
-[data-theme="botanical"] {
+[data-palette="botanical"] {
   --bg: #7b9c98; --sub: #435450; --text: #f5faf9; --caret: #fdf3c4;
   --error: #7d1f22; --error-extra: #a8483f; --pill: #6f908c;
 }
@@ -739,7 +739,7 @@ function syncControls() {
   document.querySelectorAll('[data-toggle]').forEach((b) => press(b, settings[b.dataset.toggle]));
   document.querySelectorAll('[data-set-theme]').forEach((b) => press(b, b.dataset.setTheme === settings.theme));
   press($('mute'), settings.muted);
-  root.dataset.theme = settings.theme;
+  root.dataset.palette = settings.theme;
 }
 $('amounts').innerHTML = '<button type="button"></button>'.repeat(3);
 
