@@ -1,0 +1,946 @@
+<!DOCTYPE html>
+<html lang="en" data-palette="serika">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="A minimal typing test with time and word modes.">
+<title>SpaceTypePRO</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23323437'/%3E%3Crect x='14' y='7' width='4' height='18' rx='1' fill='%23e2b714'/%3E%3C/svg%3E">
+<!-- Loaded without blocking the first paint, so the page still opens at once offline. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&display=swap" media="print" onload="this.media='all'">
+<script>
+  // Apply the saved theme before first paint so there is no colour flash.
+  try {
+    var t = JSON.parse(localStorage.getItem('typing-test') || '{}').theme;
+    if (/^(serika|dracula|nord|botanical)$/.test(t)) document.documentElement.dataset.palette = t;
+  } catch (e) {}
+</script>
+<style>
+/* ---------- Tokens ---------- */
+:root {
+  --bg: #323437;
+  --sub: #646669;
+  --text: #d1d0c5;
+  --caret: #e2b714;
+  --error: #ca4754;
+  --error-extra: #7e2a33;
+  --pill: #2c2e31;
+  --letter: #A865B5;      /* sunset purple: letters still to type, and all interface text and icons */
+  --letter-done: #f0dff4; /* the same hue, almost white: letters typed correctly */
+
+  --font-size: 1.75rem;
+  --line: 2.6rem;
+  --ch: 17px;        /* letter cell; JS sets round(font-size * 0.6), always whole px */
+  --gutter: 68px;    /* spare room at the right edge for extra letters; JS sets whole cells */
+  --fade: 150ms;
+}
+[data-palette="dracula"] {
+  --bg: #282a36; --sub: #6272a4; --text: #f8f8f2; --caret: #bd93f9;
+  --error: #ff5555; --error-extra: #a63a44; --pill: #21222c;
+}
+[data-palette="nord"] {
+  --bg: #2e3440; --sub: #6b7a94; --text: #d8dee9; --caret: #88c0d0;
+  --error: #d0707a; --error-extra: #8a4a54; --pill: #272c36;
+}
+[data-palette="botanical"] {
+  --bg: #7b9c98; --sub: #435450; --text: #f5faf9; --caret: #fdf3c4;
+  --error: #7d1f22; --error-extra: #a8483f; --pill: #6f908c;
+  --letter: #5b2a68;      /* #A865B5 is unreadable on this light background */
+}
+
+/* ---------- Page ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--bg); -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  margin: 0; min-height: 100vh; min-height: 100dvh;
+  display: grid; grid-template-rows: auto 1fr auto;
+  padding: 1.75rem 2rem 1.25rem;
+  color: var(--letter); line-height: 1.5;
+  font-family: 'JetBrains Mono', ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+}
+#sky { position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none; transition: opacity 600ms; }
+.focus #sky { opacity: .55; }          /* quieter behind the words while typing */
+header, main, footer { width: 100%; max-width: 920px; margin-inline: auto; }
+button {
+  display: block; font: inherit; color: var(--letter); background: none; border: 0; padding: .4em .6em;
+  border-radius: .4em; cursor: pointer; transition: color 120ms;
+}
+button:hover { color: var(--text); }
+button[aria-pressed="true"] { background: linear-gradient(var(--letter), var(--letter)) center calc(100% - .15em) / calc(100% - 1.2em) 2px no-repeat; }   /* chosen: underlined, same colour */
+button:focus-visible { outline: 2px solid var(--caret); outline-offset: 1px; }
+.sr {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+
+header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: .75rem; }
+.logo { justify-self: start; padding: 0; color: var(--letter); font-size: 1.15rem; font-weight: 700; letter-spacing: -.02em; }
+.logo i { display: inline-block; width: 2px; height: 1.05em; margin-left: 3px; background: var(--caret); vertical-align: -.17em; }
+.restart svg { width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.pills {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+  background: var(--pill); border-radius: .6rem; padding: .15rem .5rem; font-size: .8rem;
+}
+.pills > div { display: flex; }
+.pills > div + div::before { content: ''; width: 2px; margin: .5em .4em; border-radius: 1px; background: var(--bg); }
+
+footer { min-height: 1.9rem; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1.5rem; font-size: .72rem; color: var(--letter); }
+.themes { display: flex; flex-wrap: wrap; margin-right: -.6em; }
+kbd { display: inline-block; font: inherit; padding: .1em .45em; border-radius: .3em; background: var(--pill); }
+
+/* Focus mode only changes opacity, so nothing moves. */
+.chrome { transition: opacity 200ms; }
+.focus .chrome { opacity: 0; pointer-events: none; }
+.focus { cursor: none; }
+.focus .chrome:focus-within, .focus .restart:focus-visible { opacity: 1; }
+
+/* Both views share one grid cell, so swapping them cannot move the page. */
+main { display: grid; align-items: center; padding-block: 1.5rem; }
+.view { grid-area: 1 / 1; min-width: 0; opacity: 0; visibility: hidden; transition: opacity var(--fade), visibility 0s var(--fade); }
+.view.on { opacity: 1; visibility: visible; transition: opacity var(--fade), visibility 0s; }
+
+/* Going to the menu, the old view fades out first and the menu follows. */
+.to-menu .view { transition: opacity 220ms ease-out, visibility 0s 220ms; }
+.to-menu #menu { transition: opacity 220ms ease-out 200ms; }
+
+/* ---------- Main menu ---------- */
+#menu { justify-self: center; width: 100%; max-width: 600px; text-align: center; }
+#menu h1 { margin: 0 0 2rem; font-size: 1.1rem; font-weight: 500; }
+.offline { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; }
+.offline p { margin: 0; font-size: .8rem; }
+.offline .value { font-size: 3.5rem; line-height: 1.25; font-weight: 500; }
+.bar { height: 4px; margin: .5rem auto .6rem; max-width: 11rem; border-radius: 2px; background: var(--pill); overflow: hidden; }
+.bar i { display: block; height: 100%; border-radius: 2px; background: var(--caret); }
+.bar.none { visibility: hidden; }
+#start { margin: 2.5rem auto 0; padding: .65em 1.8em; border: 2px solid var(--letter); font-weight: 700; }
+#start:focus-visible { outline-offset: 3px; }
+
+/* ---------- Typing stage ----------
+   Every letter is a cell a whole number of pixels wide, so offsetLeft (which
+   the browser rounds) is always exact, and a late font swap cannot reflow. */
+#stage { position: relative; }
+#counter { height: 2.6rem; padding-left: 4px; font-size: 1.5rem; line-height: 2.2rem; color: var(--letter); opacity: 0; transition: opacity 150ms; }
+.running #counter { opacity: 1; }
+#viewport {
+  position: relative; overflow: hidden; contain: layout paint;
+  height: 7.8rem;                       /* 3 lines */
+  padding-inline: 4px;                  /* keeps the caret unclipped at column 0 */
+  font-size: var(--font-size); line-height: var(--line);
+  color: var(--letter); user-select: none; -webkit-user-select: none;
+}
+#words {
+  position: relative; display: flex; flex-wrap: wrap; align-content: flex-start;
+  column-gap: var(--ch); margin-right: var(--gutter);
+  transition: transform 140ms cubic-bezier(.22, 1, .36, 1); will-change: transform;
+}
+.word { display: flex; flex: none; height: var(--line); }   /* never positioned: letters measure against #words */
+.word.bad { background: linear-gradient(var(--error), var(--error)) 0 calc(100% - .28rem) / 100% 2px no-repeat; }
+.word span { flex: none; width: var(--ch); text-align: center; white-space: pre; }
+.word .ok { color: var(--letter-done); }
+.word .no { color: var(--error); }
+.word .extra { color: var(--error-extra); }
+#caret {
+  position: absolute; left: 0; top: 0; width: 2px; height: 2.1rem; border-radius: 1px;
+  background: var(--caret); pointer-events: none; will-change: transform;
+}
+#caret.blink { animation: blink 1.06s ease-in-out infinite; }
+@keyframes blink { 0%, 25%, 100% { opacity: 1; } 55%, 75% { opacity: 0; } }
+.snap { transition: none !important; }
+
+/* Off-screen in effect: exists only so phones open a keyboard. */
+#ghost {
+  position: absolute; left: 0; top: 2.6rem; width: 1px; height: 1px; padding: 0; border: 0;
+  opacity: 0; pointer-events: none; font-size: 16px; resize: none; caret-color: transparent;
+}
+.restart { display: flex; margin: 1.5rem auto 0; padding: .7rem 1.6rem; transition: color 120ms, opacity 200ms; }
+
+/* ---------- Results ---------- */
+.score { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 1.5rem 2rem; align-items: center; }
+.label { color: var(--letter); font-size: .7rem; line-height: 1.4; }
+.big { color: var(--letter); font-size: 1.875rem; line-height: 1.2; font-weight: 500; letter-spacing: -.04em; margin-bottom: .6rem; }
+.legend { display: flex; flex-wrap: wrap; gap: .2rem 1.2rem; font-size: .75rem; line-height: 1.5; color: var(--letter); padding-bottom: .4rem; }
+.legend i { display: inline-block; vertical-align: middle; margin-right: .5em; }
+.legend .l { width: 14px; height: 2px; background: var(--caret); }
+.legend .e { width: 3px; height: 10px; border-radius: 1px; background: var(--error); }
+#readout { margin-left: auto; color: var(--letter); }
+#chart { display: block; width: 100%; height: 210px; touch-action: pan-y; }
+.stats { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem 2rem; margin-top: 1.5rem; }
+.stats b { display: block; font-size: .75rem; line-height: 1.6; font-weight: 400; color: var(--letter); }
+
+@media (max-width: 680px) {
+  body { padding: 1rem 1rem .9rem; }
+  header { grid-template-columns: 1fr auto; }
+  .pills { grid-column: 1 / -1; grid-row: 2; }
+  .offline { gap: 1rem; }
+  .score { grid-template-columns: minmax(0, 1fr); }
+  .score > :first-child { display: flex; gap: 2.5rem; }
+  .big { font-size: 1.5rem; margin: 0; }
+  .keys { display: none; }
+  footer { justify-content: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #caret.blink { animation: none; }
+  #words { transition: none; }
+}
+</style>
+</head>
+<body>
+<canvas id="sky" aria-hidden="true"></canvas>
+
+<header>
+  <button type="button" class="logo chrome" id="home" aria-label="SpaceTypePRO, main menu" title="Main menu">SpaceTypePRO<i></i></button>
+  <div class="pills chrome" id="pills" role="group" aria-label="Test settings">
+    <div>
+      <button type="button" data-toggle="punctuation">punctuation</button>
+      <button type="button" data-toggle="numbers">numbers</button>
+    </div>
+    <div>
+      <button type="button" data-mode="time">time</button>
+      <button type="button" data-mode="words">words</button>
+    </div>
+    <div id="amounts"></div>
+  </div>
+</header>
+
+<main>
+  <section id="stage" class="view on" aria-label="Typing test">
+    <div id="counter" aria-hidden="true"></div>
+    <div id="viewport"><div id="words" aria-hidden="true"></div></div>
+    <textarea id="ghost" rows="1" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Type the words shown"></textarea>
+    <button type="button" class="restart" aria-label="Restart test" title="Restart test">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-.7 4.5"/><path d="M20.5 4.5V11H14"/></svg>
+    </button>
+  </section>
+
+  <section id="menu" class="view" aria-labelledby="menu-title" inert>
+    <h1 id="menu-title">Main menu</h1>
+    <div class="offline">
+      <div>
+        <p>offline space level</p>
+        <div class="value" id="m-level"></div>
+        <div class="bar" aria-hidden="true"><i id="m-bar"></i></div>
+        <p id="m-next"></p>
+      </div>
+      <div>
+        <p>average wpm offline</p>
+        <div class="value" id="m-avg"></div>
+        <div class="bar none" aria-hidden="true"></div>
+        <p id="m-tests"></p>
+      </div>
+    </div>
+    <button type="button" id="start">start typing</button>
+  </section>
+
+  <section id="results" class="view" aria-label="Results" inert>
+    <div class="score">
+      <div>
+        <div><div class="label">wpm</div><div class="big" id="r-wpm"></div></div>
+        <div><div class="label">accuracy</div><div class="big" id="r-acc"></div></div>
+      </div>
+      <div>
+        <div class="legend"><span><i class="l"></i>wpm</span><span><i class="e"></i>errors per second</span><span id="readout"></span></div>
+        <canvas id="chart" role="img"></canvas>
+      </div>
+    </div>
+    <div class="stats">
+      <div><span class="label">raw wpm</span><b id="r-raw"></b></div>
+      <div><span class="label">correct / incorrect / extra / missed</span><b id="r-chars"></b></div>
+      <div><span class="label">test</span><b id="r-test"></b></div>
+      <div><span class="label">time</span><b id="r-time"></b></div>
+    </div>
+    <div class="sr"><table><caption>Speed and errors by second</caption><thead><tr><th>Second</th><th>WPM</th><th>Errors</th></tr></thead><tbody id="r-table"></tbody></table></div>
+    <button type="button" class="restart" aria-label="Next test" title="Next test">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-.7 4.5"/><path d="M20.5 4.5V11H14"/></svg>
+    </button>
+  </section>
+  <div class="sr" id="announce" role="status"></div>
+</main>
+
+<footer class="chrome">
+  <span class="keys"><kbd>tab</kbd> + <kbd>enter</kbd> or <kbd>esc</kbd> to restart</span>
+  <div class="themes" id="themes" role="group" aria-label="Theme">
+    <button type="button" data-set-theme="serika">serika dark</button>
+    <button type="button" data-set-theme="dracula">dracula</button>
+    <button type="button" data-set-theme="nord">nord</button>
+    <button type="button" data-set-theme="botanical">botanical</button>
+  </div>
+</footer>
+
+<script>
+(() => {
+'use strict';
+/* ------------------------------------------------------------------ *
+ * GEOMETRY (at a 16px root)
+ *   letter cell  ch   = round(28px * 0.6) = 17px, a whole number
+ *   line         L    = 2.6rem = 41.6px; viewport = 3L = 7.8rem
+ *   wrap              = flex-wrap over boxes n*ch wide with gaps of 1ch
+ *   caret x           = letter.offsetLeft - 1 (the 2px bar straddles the
+ *                       cell edge), plus ch when it sits after the letter
+ *   caret y           = row * L + (L - caretHeight) / 2, where
+ *                       row = round(offsetTop / L). offsetTop is rounded by
+ *                       the browser, so using it raw would wobble by 0.4px.
+ *   list scroll       = -max(0, row - 1) * L: row 3 moves up to row 2
+ * offsetLeft/offsetTop ignore transforms, so reading them while the list or
+ * caret is still gliding gives the final position, and drift cannot build up.
+ * ------------------------------------------------------------------ */
+
+const WORDS = ('the be of and a to in he have it that for they with as not on she at by this we you do but from or which one would all will there say who make when can more if no man out other so what time up go about than into could state only new year some take come these know see use get like then first any work now may such give over think most even find day also after way many must look before great back through long where much should well people down own just because good each those feel seem how high too place little world very still nation hand old life tell write become here show house both between need mean call develop under last right move thing general school never same another begin while number part turn real leave might want point form off child few small since against ask late home interest large person end open public follow during present without again hold govern around possible head consider word program problem however lead system set order eye plan run keep face fact group play stand increase early course change help line city put close case force meet once water upon war build hear light unite live every country bring center let side try provide continue name certain power pay result question study woman member until far night always service away report something company week church toward start social room figure nature though young less enough almost read include president nothing yet better big boy cost business value second why clear expect family complete act sense mind experience art next near direct car law industry important girl god several matter usual rather per often kind among white reason action return foot care simple within love human along appear doctor believe speak active student month drive concern best door hope example inform body ever least probable understand reach effect different idea whole control condition field pass fall note special talk particular today measure walk teach low hour type carry rate remain full street easy although record sit determine level local sure receive thus moment spirit train college religion perhaps music grow free cause serve age book board recent sound office cut step class true history position above strong friend necessary add court deal tax support party whether either land material happen education death agree arm mother across quite anything town past view society manage answer break organize half fire lose money stop actual already effort wait department able political learn voice air together shall cover common subject draw short wife treat limit road letter color behind produce send term total university rise century success minute remember purpose test fight watch situation south ago difference stage father table rest bear entire market prepare explain offer plant charge ground west picture hard front lie modern dark surface rule regard dance peace observe future wall farm claim firm operation further pressure property morning amount top outside').split(' ');
+const AMOUNTS = { time: [15, 30, 60], words: [10, 25, 50] };
+const THEMES = ['serika', 'dracula', 'nord', 'botanical'];
+const MAX_EXTRA = 10;
+const AHEAD = 80;                       // words kept ready past the current one in time mode
+const SENTINEL = '  ';                  // gives phone keyboards something to delete
+
+const $ = (id) => document.getElementById(id);
+const root = document.documentElement, body = document.body;
+const viewport = $('viewport'), list = $('words'), ghost = $('ghost'), counter = $('counter');
+const stage = $('stage'), results = $('results'), menu = $('menu'), canvas = $('chart');
+const caret = document.createElement('div');
+caret.id = 'caret';
+
+/* ---------- Settings ---------- */
+const settings = { mode: 'time', time: 30, words: 25, punctuation: false, numbers: false, theme: 'serika' };
+try {
+  const s = JSON.parse(localStorage.getItem('typing-test')) || {};
+  if (AMOUNTS[s.mode]) settings.mode = s.mode;
+  for (const m of ['time', 'words']) if (AMOUNTS[m].includes(s[m])) settings[m] = s[m];
+  for (const k of ['punctuation', 'numbers']) if (typeof s[k] === 'boolean') settings[k] = s[k];
+  if (THEMES.includes(s.theme)) settings.theme = s.theme;
+} catch { /* storage blocked or corrupt: keep defaults */ }
+const save = () => { try { localStorage.setItem('typing-test', JSON.stringify(settings)); } catch { /* private mode */ } };
+
+/* ---------- Offline progress ----------
+   Kept in this browser only. Space level: one level per WORDS_PER_LEVEL words
+   typed correctly. Average WPM: the mean over finished tests. */
+const WORDS_PER_LEVEL = 100;
+let progress = { tests: 0, wpmSum: 0, words: 0 };
+function loadProgress() {
+  try {
+    const p = JSON.parse(localStorage.getItem('typing-test-progress')) || {};
+    if (['tests', 'wpmSum', 'words'].every((k) => Number.isFinite(p[k]) && p[k] >= 0)) progress = p;
+  } catch { /* storage blocked or corrupt: keep what this page has */ }
+}
+function recordTest(wpm, correctWords) {
+  loadProgress();                       // another tab may have saved since
+  progress = { tests: progress.tests + 1, wpmSum: progress.wpmSum + wpm, words: progress.words + correctWords };
+  try { localStorage.setItem('typing-test-progress', JSON.stringify(progress)); } catch { /* private mode */ }
+}
+
+/* ---------- Words ---------- */
+const rand = (n) => Math.floor(Math.random() * n);
+let lastWord = '', sentenceStart = true;
+
+function nextWord() {
+  let w;
+  do w = WORDS[rand(WORDS.length)]; while (w === lastWord);
+  lastWord = w;
+  if (settings.numbers && Math.random() < 0.15) w = String(rand(10 ** (1 + rand(4))));
+  if (!settings.punctuation) return w;
+  if (sentenceStart) { w = w[0].toUpperCase() + w.slice(1); sentenceStart = false; }
+  const r = Math.random();
+  if (r < 0.10) { sentenceStart = true; return w + (r < 0.075 ? '.' : r < 0.09 ? '?' : '!'); }
+  if (r < 0.19) return w + ',';
+  if (r < 0.22) return '"' + w + '"';
+  if (r < 0.24) return '(' + w + ')';
+  if (r < 0.26) return w + ';';
+  if (r < 0.28) return w + ':';
+  if (r < 0.31) return w + '-' + WORDS[rand(60)];
+  return w;
+}
+
+/* ---------- State ---------- */
+let phase = 'idle';                     // idle | running | done | menu
+let words, cur, startAt, timer, hits, presses, samples, errorsAt, lastResult = null;
+
+function addWords(n) {
+  const frag = document.createDocumentFragment();
+  for (let i = 0; i < n; i++) {
+    const target = nextWord();
+    const el = document.createElement('div');
+    el.className = 'word';
+    for (const c of target) {
+      const s = document.createElement('span');
+      s.textContent = c;
+      el.append(s);
+    }
+    frag.append(el);
+    // overhang: extra letters drawn past the wrap width, cancelled by a negative margin
+    words.push({ target, typed: '', el, done: false, spaced: false, overhang: 0 });
+  }
+  list.insertBefore(frag, caret);
+}
+
+function reset() {
+  clearTimeout(timer);
+  phase = 'idle';
+  words = []; cur = 0; hits = 0; presses = 0; samples = []; errorsAt = [];
+  sentenceStart = true;
+  body.classList.remove('running', 'focus');
+  list.replaceChildren(caret);
+  addWords(settings.mode === 'time' ? AHEAD * 2 : settings.words);
+  updateCounter(0);
+  show(stage);
+  place(true);
+  rest();
+  resetGhost();
+  if (!matchMedia('(pointer: coarse)').matches) ghost.focus({ preventScroll: true });
+}
+
+function show(view) {
+  body.classList.toggle('to-menu', view === menu);
+  for (const v of [stage, results, menu]) {
+    v.classList.toggle('on', v === view);
+    v.inert = v !== view;
+  }
+}
+
+function openMenu() {
+  if (phase === 'menu') return;
+  clearTimeout(timer);                  // leaving mid-test drops that test
+  phase = 'menu';
+  body.classList.remove('running', 'focus');
+  loadProgress();
+  const { tests, wpmSum, words: typed } = progress;
+  const level = Math.floor(typed / WORDS_PER_LEVEL) + 1, into = typed % WORDS_PER_LEVEL;
+  $('m-level').textContent = level;
+  $('m-bar').style.width = into / WORDS_PER_LEVEL * 100 + '%';
+  $('m-next').textContent = `${into} of ${WORDS_PER_LEVEL} words to level ${level + 1}`;
+  $('m-avg').textContent = tests ? Math.round(wpmSum / tests) : '-';
+  $('m-tests').textContent = tests ? `from ${tests} finished test${tests === 1 ? '' : 's'}` : 'finish a test to see this';
+  show(menu);
+  $('start').focus({ preventScroll: true });
+}
+
+/* ---------- Geometry ---------- */
+let ch = 17, lineH = 41.6, caretTop = 4;
+
+function measure() {
+  const cs = getComputedStyle(viewport);
+  lineH = parseFloat(cs.lineHeight);
+  ch = Math.round(parseFloat(cs.fontSize) * 0.6);     // JetBrains Mono advances 0.6em
+  caretTop = Math.round((lineH - caret.offsetHeight) / 2);
+  const cols = Math.floor((viewport.clientWidth - 8) / ch);
+  root.style.setProperty('--ch', ch + 'px');
+  root.style.setProperty('--gutter', Math.min(4, Math.floor(cols * 0.08)) * ch + 'px');
+}
+
+const rowOf = (el) => Math.round(el.offsetTop / lineH);
+
+function place(instant) {
+  const w = words[cur], n = w.typed.length;
+  const at = w.el.children[n ? n - 1 : 0];
+  const x = at.offsetLeft + (n ? ch : 0) - 1;
+  const row = rowOf(at);
+  if (instant) list.classList.add('snap');
+  glide.tx = x;
+  glide.ty = row * lineH + caretTop;
+  if (instant || calm.matches) landCaret();
+  list.style.transform = `translate3d(0, ${-Math.max(0, row - 1) * lineH}px, 0)`;
+  if (instant) { void list.offsetWidth; list.classList.remove('snap'); }
+}
+
+/* The caret follows its target as a critically damped spring, stepped once per
+   screen frame. It keeps its speed from one letter to the next, so fast typing
+   reads as one continuous glide, and it settles exactly on the letter. */
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const STIFF = 50;                       // per second: about 0.1s to settle
+const glide = { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 };
+const drawCaret = () => { caret.style.transform = `translate3d(${glide.x}px, ${glide.y}px, 0)`; };
+function landCaret() {
+  glide.x = glide.tx; glide.y = glide.ty; glide.vx = glide.vy = 0;
+  drawCaret();
+}
+function moveCaret(dt) {
+  const dx = glide.x - glide.tx, dy = glide.y - glide.ty;
+  if (!dx && !dy) return;
+  if (Math.hypot(dx, dy) < 0.05 && Math.hypot(glide.vx, glide.vy) < 5) return landCaret();
+  const k = Math.exp(-STIFF * dt);      // exact solution, so the path is the same at any frame rate
+  const ax = glide.vx + STIFF * dx, ay = glide.vy + STIFF * dy;
+  glide.x = glide.tx + (dx + ax * dt) * k; glide.vx = (glide.vx - STIFF * ax * dt) * k;
+  glide.y = glide.ty + (dy + ay * dt) * k; glide.vy = (glide.vy - STIFF * ay * dt) * k;
+  drawCaret();
+}
+
+let blinkTimer;
+function rest() { clearTimeout(blinkTimer); caret.classList.add('blink'); }
+function solid() {
+  caret.classList.remove('blink');
+  clearTimeout(blinkTimer);
+  blinkTimer = setTimeout(rest, 500);
+}
+
+/* Adds one extra letter. The word must not jump to the next line under the
+   typist, so past the wrap width it hangs into the gutter instead. Returns
+   false when there is no room left on the line. */
+function addExtra(w, c) {
+  if (w.typed.length - w.target.length >= MAX_EXTRA) return false;
+  const row = rowOf(w.el);
+  const s = document.createElement('span');
+  s.className = 'extra';
+  s.textContent = c;
+  w.el.append(s);
+  if (rowOf(w.el) !== row) {
+    w.overhang++;
+    w.el.style.marginRight = -w.overhang * ch + 'px';
+  }
+  if (s.offsetLeft + ch > viewport.clientWidth - 8) { dropExtra(w); return false; }
+  return true;
+}
+function dropExtra(w) {
+  w.el.lastChild.remove();
+  if (w.overhang) w.el.style.marginRight = --w.overhang ? -w.overhang * ch + 'px' : '';
+}
+
+/* ---------- Typing ---------- */
+const seconds = (now) => (now - startAt) / 1000;
+
+function press(c) {
+  if (phase === 'done' || phase === 'menu') return;
+  const now = performance.now();
+  if (phase === 'running' && !advance(now)) return;
+  const w = words[cur];
+  if (c === ' ') {
+    if (!w.typed) return;
+    const ok = w.typed === w.target;
+    count(ok, now);
+    w.done = true;
+    if (!ok) w.el.classList.add('bad');
+    if (cur === words.length - 1) return finish(now);
+    w.spaced = true;
+    cur++;
+    if (settings.mode === 'time' && words.length - cur < AHEAD) addWords(AHEAD);
+  } else {
+    if (phase === 'idle') begin(now);
+    const i = w.typed.length;
+    const ok = c === w.target[i];
+    count(ok, now);
+    if (i < w.target.length) {
+      w.el.children[i].className = ok ? 'ok' : 'no';
+      w.typed += c;
+    } else if (addExtra(w, c)) {
+      w.typed += c;
+    }
+    if (settings.mode === 'words' && cur === words.length - 1 && w.typed === w.target) {
+      w.done = true;
+      place();
+      return finish(now);
+    }
+  }
+  body.classList.add('focus');
+  after(now);
+}
+
+function erase(wholeWord) {
+  if (phase !== 'running') return;
+  const now = performance.now();
+  if (!advance(now)) return;
+  if (!words[cur].typed) {
+    const prev = words[cur - 1];
+    if (!prev || prev.typed === prev.target) return;     // finished, correct words are locked
+    prev.done = prev.spaced = false;
+    prev.el.classList.remove('bad');
+    cur--;
+    if (!wholeWord) return after(now);
+  }
+  const w = words[cur];
+  do {
+    if (w.typed.length > w.target.length) dropExtra(w);
+    else w.el.children[w.typed.length - 1].className = '';
+    w.typed = w.typed.slice(0, -1);
+  } while (wholeWord && w.typed);
+  after(now);
+}
+
+function after(now) {
+  place();
+  solid();
+  updateCounter(seconds(now));
+}
+
+function count(ok, now) {
+  presses++;
+  if (ok) return void hits++;
+  const s = Math.floor(seconds(now));
+  errorsAt[s] = (errorsAt[s] || 0) + 1;
+}
+
+function updateCounter(sec) {
+  counter.textContent = settings.mode === 'time'
+    ? Math.max(0, Math.ceil(settings.time - sec))
+    : `${cur}/${words.length}`;
+}
+
+/* ---------- Clock ---------- */
+function begin(now) {
+  phase = 'running';
+  startAt = now;
+  body.classList.add('running');
+  schedule(now);
+}
+
+// Wakes on each whole second. Keystrokes also call advance(), so a throttled
+// background tab can never let late input through or skew a sample.
+function schedule(now) {
+  const next = samples.length + 1;
+  timer = setTimeout(() => {
+    const t = performance.now();
+    if (phase === 'running' && advance(t)) { updateCounter(seconds(t)); schedule(t); }
+  }, Math.max(0, next * 1000 - (now - startAt)) + 1);
+}
+
+function advance(now) {
+  const sec = seconds(now);
+  const limit = settings.mode === 'time' ? settings.time : Infinity;
+  while (samples.length + 1 <= Math.min(sec, limit)) sample(samples.length + 1);
+  if (sec >= limit) { finish(now); return false; }
+  return true;
+}
+
+function sample(t) {
+  samples.push({ t, wpm: tally().net / 5 / (t / 60), errors: errorsAt[Math.ceil(t) - 1] || 0 });
+}
+
+/* ---------- Scoring ----------
+   net = letters of fully correct words and their spaces, plus a so-far-correct
+   word in progress. raw = everything left on screen, right or wrong. */
+function tally() {
+  const r = { correct: 0, incorrect: 0, extra: 0, missed: 0, net: 0, raw: 0 };
+  for (let i = 0; i <= cur; i++) {
+    const { typed, target, done, spaced } = words[i];
+    for (let j = 0; j < typed.length; j++) {
+      if (j >= target.length) r.extra++;
+      else if (typed[j] === target[j]) r.correct++;
+      else r.incorrect++;
+    }
+    if (done) r.missed += Math.max(0, target.length - typed.length);
+    if (done ? typed === target : target.startsWith(typed)) r.net += typed.length + spaced;
+    r.raw += typed.length + spaced;
+  }
+  return r;
+}
+
+function finish(now) {
+  if (phase !== 'running') return;
+  phase = 'done';
+  clearTimeout(timer);
+  const sec = settings.mode === 'time' ? settings.time : Math.max(seconds(now), 0.001);
+  while (samples.length + 1 <= sec) sample(samples.length + 1);
+  if (sec - samples.length > 0.001) sample(sec);
+  const r = tally(), min = sec / 60;
+  const wpm = Math.round(r.net / 5 / min);
+  const acc = presses ? Math.floor(hits / presses * 100) : 0;
+  $('r-wpm').textContent = wpm;
+  $('r-acc').textContent = acc + '%';
+  $('r-raw').textContent = Math.round(r.raw / 5 / min);
+  $('r-chars').textContent = `${r.correct}/${r.incorrect}/${r.extra}/${r.missed}`;
+  $('r-test').textContent = `${settings.mode} ${settings[settings.mode]}`;
+  $('r-time').textContent = (settings.mode === 'time' ? sec : sec.toFixed(1)) + 's';
+  $('r-table').innerHTML = samples.map((s) => `<tr><td>${+s.t.toFixed(1)}</td><td>${Math.round(s.wpm)}</td><td>${s.errors}</td></tr>`).join('');
+  $('announce').textContent = `Test complete. ${wpm} words per minute, ${acc} percent accuracy.`;
+  canvas.setAttribute('aria-label', `Line graph of words per minute over ${Math.round(sec)} seconds, ending at ${wpm}, with ${presses - hits} errors.`);
+  if (r.net) recordTest(r.net / 5 / min, words.filter((w) => w.done && w.typed === w.target).length);
+  lastResult = { samples, sec };
+  hover = -1;
+  body.classList.remove('running', 'focus');
+  rest();
+  draw();
+  show(results);
+}
+
+/* ---------- Graph ----------
+   WPM and errors have different units, so they get two stacked plots on one
+   shared time axis instead of two scales on one plot. */
+let hover = -1, plot = null;
+const step = (max, count, options) => options.find((s) => max / s <= count) || Math.ceil(max / count);
+
+function draw() {
+  if (!lastResult) return;
+  const { samples: pts, sec } = lastResult;
+  const W = canvas.clientWidth, H = canvas.clientHeight, dpr = window.devicePixelRatio || 1;
+  if (!W) return;
+  canvas.width = Math.round(W * dpr);
+  canvas.height = Math.round(H * dpr);
+  const g = canvas.getContext('2d');
+  g.scale(canvas.width / W, canvas.height / H);
+  const cs = getComputedStyle(root), color = (n) => cs.getPropertyValue(n).trim();
+  const sub = color('--sub'), errorC = color('--error'), line = color('--caret'), bg = color('--bg');
+
+  const yStep = step(Math.max(10, ...pts.map((p) => p.wpm)), 4, [5, 10, 20, 25, 50, 100, 200]);
+  const yMax = Math.ceil(Math.max(10, ...pts.map((p) => p.wpm)) / yStep) * yStep;
+  const L = 34, R = W - 8, top = 8, base = H - 66, errTop = H - 44, errBase = H - 20;
+  const X = (t) => L + t / sec * (R - L), Y = (v) => base - v / yMax * (base - top);
+  const crisp = (v) => (Math.round(v * dpr) + (Math.round(dpr) % 2 ? 0.5 : 0)) / dpr;
+  plot = { X, pts };
+
+  g.font = `11px ${getComputedStyle(body).fontFamily}`;
+  g.fillStyle = color('--letter');
+  g.strokeStyle = sub;
+  g.lineWidth = 1;
+  g.textAlign = 'right'; g.textBaseline = 'middle';
+  for (let v = 0; v <= yMax; v += yStep) {
+    g.globalAlpha = v ? 0.25 : 0.6;
+    g.beginPath(); g.moveTo(L, crisp(Y(v))); g.lineTo(R, crisp(Y(v))); g.stroke();
+    g.globalAlpha = 1;
+    g.fillText(v, L - 8, Y(v));
+  }
+  g.globalAlpha = 0.6;
+  g.beginPath(); g.moveTo(L, crisp(errBase)); g.lineTo(R, crisp(errBase)); g.stroke();
+  g.globalAlpha = 1;
+  g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+  const xStep = step(sec, 8, [1, 2, 5, 10, 15, 30, 60, 120, 300]);
+  for (let t = xStep; t <= sec; t += xStep) g.fillText(t, Math.min(X(t), W - 8), H - 4);
+
+  if (hover >= 0) {
+    g.globalAlpha = 0.7;
+    g.beginPath(); g.moveTo(crisp(X(pts[hover].t)), top); g.lineTo(crisp(X(pts[hover].t)), errBase); g.stroke();
+    g.globalAlpha = 1;
+  }
+
+  const eMax = Math.max(3, ...pts.map((p) => p.errors));
+  g.fillStyle = errorC;
+  for (const p of pts) {
+    if (!p.errors) continue;
+    const h = p.errors / eMax * (errBase - errTop), x = Math.min(X(p.t), R - 1.5);
+    g.beginPath();
+    if (g.roundRect) g.roundRect(x - 1.5, errBase - h, 3, h, [1.5, 1.5, 0, 0]); else g.rect(x - 1.5, errBase - h, 3, h);
+    g.fill();
+  }
+
+  g.strokeStyle = g.fillStyle = line;
+  g.lineWidth = 2; g.lineJoin = g.lineCap = 'round';
+  g.beginPath();
+  pts.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](X(p.t), Y(p.wpm)));
+  g.stroke();
+  const dot = pts[hover >= 0 ? hover : pts.length - 1];
+  g.beginPath(); g.arc(X(dot.t), Y(dot.wpm), 4, 0, 7); g.fill();
+  g.strokeStyle = bg; g.stroke();
+  $('readout').textContent = hover < 0 ? '' :
+    `${+dot.t.toFixed(1)}s  ${Math.round(dot.wpm)} wpm  ${dot.errors} error${dot.errors === 1 ? '' : 's'}`;
+}
+
+function inspect(e) {
+  if (!plot) return;
+  const x = e.clientX - canvas.getBoundingClientRect().left;
+  let best = 0;
+  plot.pts.forEach((p, i) => { if (Math.abs(plot.X(p.t) - x) < Math.abs(plot.X(plot.pts[best].t) - x)) best = i; });
+  if (best !== hover) { hover = best; draw(); }
+}
+canvas.addEventListener('pointermove', inspect);
+canvas.addEventListener('pointerdown', inspect);
+canvas.addEventListener('pointerleave', () => { hover = -1; draw(); });
+
+/* ---------- Input ---------- */
+const isButton = (el) => el instanceof HTMLButtonElement;
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { e.preventDefault(); return reset(); }
+  if (e.isComposing || e.keyCode === 229) return;               // phone keyboards: see 'input' below
+  if (e.key === 'Tab') {
+    // From the stage, Tab lands on restart so Enter fires it. From a button it moves on as usual.
+    if (!e.shiftKey && !isButton(document.activeElement)) {
+      e.preventDefault();
+      document.querySelector('.view.on > button').focus();
+    }
+    return;
+  }
+  if (isButton(document.activeElement) && (e.key === ' ' || e.key === 'Enter')) return;
+  if (e.key === 'Backspace') {
+    if (phase === 'done' || phase === 'menu') return;
+    e.preventDefault();
+    return erase(e.ctrlKey || e.altKey || e.metaKey);
+  }
+  const altGr = e.getModifierState && e.getModifierState('AltGraph');
+  if ([...e.key].length !== 1 || ((e.ctrlKey || e.metaKey || e.altKey) && !altGr)) return;
+  e.preventDefault();
+  if (phase === 'done' || phase === 'menu') return;
+  if (document.activeElement !== ghost) ghost.focus({ preventScroll: true });
+  press(e.key);
+});
+
+// Phone keyboards send no usable keydown, so read what changed in the hidden field.
+let ghostText = SENTINEL;
+function resetGhost() { ghost.value = ghostText = SENTINEL; ghost.setSelectionRange(2, 2); }
+ghost.addEventListener('input', (e) => {
+  const now = ghost.value;
+  let same = 0;
+  while (same < now.length && same < ghostText.length && now[same] === ghostText[same]) same++;
+  const removed = ghostText.length - same, added = now.slice(same);
+  ghostText = now;
+  for (let i = 0; i < removed; i++) erase(false);
+  for (const c of added) press(c === '\n' || c === '\u00a0' ? ' ' : c === '\u2019' ? "'" : /[\u201c\u201d]/.test(c) ? '"' : c);
+  if (!e.isComposing && (now.length < 2 || now.endsWith(' '))) resetGhost();
+});
+ghost.addEventListener('compositionend', resetGhost);
+
+viewport.addEventListener('click', () => ghost.focus({ preventScroll: true }));
+document.addEventListener('mousemove', (e) => {
+  if (e.movementX || e.movementY) body.classList.remove('focus');     // ignore synthetic moves
+});
+// Clicking a button must not steal focus, or the next space would press it again.
+document.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+
+/* ---------- Controls ---------- */
+function syncControls() {
+  const press = (el, on) => el.setAttribute('aria-pressed', on);
+  $('amounts').querySelectorAll('button').forEach((b, i) => {
+    b.textContent = AMOUNTS[settings.mode][i];
+    press(b, settings[settings.mode] === AMOUNTS[settings.mode][i]);
+  });
+  document.querySelectorAll('[data-mode]').forEach((b) => press(b, b.dataset.mode === settings.mode));
+  document.querySelectorAll('[data-toggle]').forEach((b) => press(b, settings[b.dataset.toggle]));
+  document.querySelectorAll('[data-set-theme]').forEach((b) => press(b, b.dataset.setTheme === settings.theme));
+  root.dataset.palette = settings.theme;
+}
+$('amounts').innerHTML = '<button type="button"></button>'.repeat(3);
+
+$('pills').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.mode) settings.mode = b.dataset.mode;
+  else if (b.dataset.toggle) settings[b.dataset.toggle] = !settings[b.dataset.toggle];
+  else settings[settings.mode] = +b.textContent;
+  save(); syncControls();
+  if (phase === 'menu') return;                 // start picks the new settings up
+  reset();
+  if (e.detail === 0) b.focus();                // chosen by keyboard: leave focus where it was
+});
+$('themes').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  settings.theme = b.dataset.setTheme;
+  save(); syncControls(); draw();
+});
+$('home').addEventListener('click', openMenu);
+document.querySelectorAll('.restart, #start').forEach((b) => b.addEventListener('click', () => {
+  reset();
+  ghost.focus({ preventScroll: true });
+}));
+
+/* ---------- Sky ----------
+   Drifting lights, twinkling stars and comets on one canvas behind the page.
+   Every glow is painted once into a small sprite and then only stamped, which
+   keeps a frame cheap. Speeds are per second, not per frame. */
+const sky = $('sky'), sg = sky.getContext('2d');
+const TAU = Math.PI * 2, between = (a, b) => a + Math.random() * (b - a);
+let skyW = 0, skyH = 0, skyT = 0, nextComet = 0.4, comets = [];
+
+function sprite(w, h, paint) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  paint(c.getContext('2d'));
+  return c;
+}
+const glow = (rgb) => sprite(128, 128, (g) => {
+  const f = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  for (const [at, a] of [[0, 1], [0.25, 0.6], [0.5, 0.25], [0.75, 0.07], [1, 0]]) f.addColorStop(at, `rgba(${rgb},${a})`);
+  g.fillStyle = f; g.fillRect(0, 0, 128, 128);
+});
+const tail = (rgb) => sprite(256, 16, (g) => {      // points right; the head is at x = 256
+  const f = g.createLinearGradient(0, 0, 256, 0);
+  f.addColorStop(0, `rgba(${rgb},0)`); f.addColorStop(0.6, `rgba(${rgb},.22)`); f.addColorStop(1, `rgba(${rgb},.95)`);
+  g.fillStyle = f;
+  g.beginPath(); g.moveTo(0, 8); g.lineTo(256, 5); g.lineTo(256, 11); g.fill();
+});
+// Big faint glows show rings on 8-bit screens, so these get a smooth falloff with grain in it.
+const haze = (rgb) => sprite(512, 512, (g) => {
+  const img = g.createImageData(512, 512), [r, gr, b] = rgb.split(',').map(Number);
+  for (let y = 0, i = 0; y < 512; y++) for (let x = 0; x < 512; x++, i += 4) {
+    const d = Math.hypot(x - 255.5, y - 255.5) / 256;
+    const a = d < 1 ? (1 - d * d) ** 3 : 0;
+    img.data[i] = r; img.data[i + 1] = gr; img.data[i + 2] = b;
+    img.data[i + 3] = a ? 255 * (a + (Math.random() - 0.5) * 0.09 * Math.min(1, a * 8)) : 0;
+  }
+  g.putImageData(img, 0, 0);
+});
+const HUES = ['255,236,200', '214,160,226', '160,205,255'];
+const glows = HUES.map(glow), tails = HUES.map(tail), white = glow('255,255,255');
+const lights = [['168,101,181', 0.18, 0.25, 0.42], ['236,128,92', 0.85, 0.9, 0.4], ['92,120,220', 0.8, 0.12, 0.38], ['168,101,181', 0.3, 1, 0.34]]
+  .map(([rgb, x, y, size], i) => ({ img: haze(rgb), x, y, size, phase: i * 1.7, pace: 0.1 + i * 0.025 }));
+const stars = Array.from({ length: 110 }, () => ({ x: Math.random(), y: Math.random(), r: between(1.2, 3.6), phase: between(0, TAU), pace: between(0.5, 1.8) }));
+
+function sizeSky() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  skyW = innerWidth; skyH = innerHeight;
+  sky.width = Math.round(skyW * dpr); sky.height = Math.round(skyH * dpr);
+  sg.setTransform(sky.width / skyW, 0, 0, sky.height / skyH, 0, 0);
+  if (calm.matches) paintSky(0);
+}
+
+function launchComet() {
+  const angle = between(0.3, 0.62), left = Math.random() < 0.3;   // mostly falling to the right
+  const len = between(130, 280), speed = between(320, 620), hue = rand(HUES.length);
+  const x = left ? between(0.4, 1.15) * skyW : between(-0.15, 0.6) * skyW;
+  comets.push({ x, y: between(-0.1, 0.45) * skyH, a: left ? Math.PI - angle : angle, len, speed, hue, age: 0, life: between(1.3, 2.4) });
+}
+
+function paintSky(dt) {
+  skyT += dt;
+  sg.clearRect(0, 0, skyW, skyH);
+  const span = Math.max(skyW, skyH);
+  for (const l of lights) {
+    const s = l.size * span * (1 + 0.08 * Math.sin(skyT * l.pace * 2 + l.phase)) * 2;
+    sg.globalAlpha = 0.2 + 0.06 * Math.sin(skyT * l.pace * 3 + l.phase);
+    sg.drawImage(l.img, (l.x + 0.07 * Math.sin(skyT * l.pace + l.phase)) * skyW - s / 2, (l.y + 0.07 * Math.cos(skyT * l.pace * 0.8 + l.phase)) * skyH - s / 2, s, s);
+  }
+  for (const s of stars) {
+    sg.globalAlpha = 0.35 + 0.3 * Math.sin(skyT * s.pace + s.phase);
+    sg.drawImage(white, s.x * skyW - s.r, s.y * skyH - s.r, s.r * 2, s.r * 2);
+  }
+  if (!calm.matches && skyT > nextComet) { launchComet(); nextComet = skyT + between(0.7, 2.1); }
+  comets = comets.filter((c) => (c.age += dt) < c.life);
+  for (const c of comets) {
+    c.x += Math.cos(c.a) * c.speed * dt;
+    c.y += Math.sin(c.a) * c.speed * dt;
+    sg.globalAlpha = 0.85 * Math.min(1, c.age / 0.25, (c.life - c.age) / 0.5);
+    sg.save();
+    sg.translate(c.x, c.y); sg.rotate(c.a);
+    sg.drawImage(tails[c.hue], -c.len, -4, c.len, 8);
+    sg.drawImage(glows[c.hue], -11, -11, 22, 22);
+    sg.drawImage(white, -4, -4, 8, 8);
+    sg.restore();
+  }
+}
+
+/* One loop, once per screen frame, for the caret and the sky. The browser
+   pauses it in a hidden tab. */
+let lastFrame = 0;
+function frame(now) {
+  const dt = Math.min((now - lastFrame) / 1000, 0.05);
+  lastFrame = now;
+  if (dt > 0) {
+    moveCaret(dt);
+    if (!calm.matches) paintSky(dt);
+  }
+  requestAnimationFrame(frame);
+}
+addEventListener('resize', sizeSky);
+calm.addEventListener('change', sizeSky);
+
+/* ---------- Start ---------- */
+let lastWidth = 0;
+new ResizeObserver(() => {
+  if (viewport.clientWidth === lastWidth) return;
+  lastWidth = viewport.clientWidth;
+  measure();
+  for (const w of words) if (w.overhang) { w.overhang = 0; w.el.style.marginRight = ''; }
+  place(true);
+}).observe(viewport);
+new ResizeObserver(() => draw()).observe(canvas);
+if (document.fonts) document.fonts.addEventListener('loadingdone', () => draw());
+
+syncControls();
+list.append(caret);
+measure();
+lastWidth = viewport.clientWidth;
+reset();
+sizeSky();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
