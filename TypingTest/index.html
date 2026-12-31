@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta name="description" content="A minimal typing test with time and word modes.">
-<title>TypeRush | typing test</title>
+<title>SpaceTypePRO</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23323437'/%3E%3Crect x='14' y='7' width='4' height='18' rx='1' fill='%23e2b714'/%3E%3C/svg%3E">
 <!-- Loaded without blocking the first paint, so the page still opens at once offline. -->
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -28,6 +28,8 @@
   --error: #ca4754;
   --error-extra: #7e2a33;
   --pill: #2c2e31;
+  --letter: #A865B5;      /* sunset purple: letters still to type */
+  --letter-done: #f0dff4; /* the same hue, almost white: letters typed correctly */
 
   --font-size: 1.75rem;
   --line: 2.6rem;
@@ -46,6 +48,7 @@
 [data-palette="botanical"] {
   --bg: #7b9c98; --sub: #435450; --text: #f5faf9; --caret: #fdf3c4;
   --error: #7d1f22; --error-extra: #a8483f; --pill: #6f908c;
+  --letter: #5b2a68;      /* #A865B5 is unreadable on this light background */
 }
 
 /* ---------- Page ---------- */
@@ -55,10 +58,12 @@ body {
   margin: 0; min-height: 100vh; min-height: 100dvh;
   display: grid; grid-template-rows: auto 1fr auto;
   padding: 1.75rem 2rem 1.25rem;
-  background: var(--bg); color: var(--text); line-height: 1.5;
+  color: var(--text); line-height: 1.5;
   font-family: 'JetBrains Mono', ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
   -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
 }
+#sky { position: fixed; inset: 0; z-index: -1; width: 100%; height: 100%; pointer-events: none; transition: opacity 600ms; }
+.focus #sky { opacity: .55; }          /* quieter behind the words while typing */
 header, main, footer { width: 100%; max-width: 920px; margin-inline: auto; }
 button {
   display: block; font: inherit; color: var(--sub); background: none; border: 0; padding: .4em .6em;
@@ -75,10 +80,7 @@ button:focus-visible { outline: 2px solid var(--caret); outline-offset: 1px; }
 header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: .75rem; }
 .logo { font-size: 1.15rem; font-weight: 700; letter-spacing: -.02em; }
 .logo i { display: inline-block; width: 2px; height: 1.05em; margin-left: 3px; background: var(--caret); vertical-align: -.17em; }
-#mute { justify-self: end; display: flex; padding: .5rem; margin-right: -.5rem; }
-#mute svg, .restart svg { width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#mute[aria-pressed="true"] { color: var(--sub); }
-#mute[aria-pressed="true"] .waves, #mute[aria-pressed="false"] .cross { display: none; }
+.restart svg { width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 .pills {
   display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
@@ -113,7 +115,7 @@ main { display: grid; align-items: center; padding-block: 1.5rem; }
   height: 7.8rem;                       /* 3 lines */
   padding-inline: 4px;                  /* keeps the caret unclipped at column 0 */
   font-size: var(--font-size); line-height: var(--line);
-  color: var(--sub); user-select: none; -webkit-user-select: none;
+  color: var(--letter); user-select: none; -webkit-user-select: none;
 }
 #words {
   position: relative; display: flex; flex-wrap: wrap; align-content: flex-start;
@@ -123,17 +125,16 @@ main { display: grid; align-items: center; padding-block: 1.5rem; }
 .word { display: flex; flex: none; height: var(--line); }   /* never positioned: letters measure against #words */
 .word.bad { background: linear-gradient(var(--error), var(--error)) 0 calc(100% - .28rem) / 100% 2px no-repeat; }
 .word span { flex: none; width: var(--ch); text-align: center; white-space: pre; }
-.word .ok { color: var(--text); }
+.word .ok { color: var(--letter-done); }
 .word .no { color: var(--error); }
 .word .extra { color: var(--error-extra); }
 #caret {
   position: absolute; left: 0; top: 0; width: 2px; height: 2.1rem; border-radius: 1px;
   background: var(--caret); pointer-events: none; will-change: transform;
-  transition: transform 65ms cubic-bezier(.22, 1, .36, 1);
 }
 #caret.blink { animation: blink 1.06s ease-in-out infinite; }
 @keyframes blink { 0%, 25%, 100% { opacity: 1; } 55%, 75% { opacity: 0; } }
-.snap, .snap #caret { transition: none !important; }
+.snap { transition: none !important; }
 
 /* Off-screen in effect: exists only so phones open a keyboard. */
 #ghost {
@@ -143,9 +144,9 @@ main { display: grid; align-items: center; padding-block: 1.5rem; }
 .restart { display: flex; margin: 1.5rem auto 0; padding: .7rem 1.6rem; transition: color 120ms, opacity 200ms; }
 
 /* ---------- Results ---------- */
-.score { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr); gap: 1.5rem 2rem; align-items: center; }
-.label { color: var(--sub); font-size: .85rem; line-height: 1.4; }
-.big { color: var(--caret); font-size: 3.75rem; line-height: 1.1; font-weight: 500; letter-spacing: -.04em; margin-bottom: .6rem; }
+.score { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 1.5rem 2rem; align-items: center; }
+.label { color: var(--sub); font-size: .7rem; line-height: 1.4; }
+.big { color: var(--caret); font-size: 1.875rem; line-height: 1.2; font-weight: 500; letter-spacing: -.04em; margin-bottom: .6rem; }
 .legend { display: flex; flex-wrap: wrap; gap: .2rem 1.2rem; font-size: .75rem; line-height: 1.5; color: var(--sub); padding-bottom: .4rem; }
 .legend i { display: inline-block; vertical-align: middle; margin-right: .5em; }
 .legend .l { width: 14px; height: 2px; background: var(--caret); }
@@ -153,7 +154,7 @@ main { display: grid; align-items: center; padding-block: 1.5rem; }
 #readout { margin-left: auto; color: var(--text); }
 #chart { display: block; width: 100%; height: 210px; touch-action: pan-y; }
 .stats { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem 2rem; margin-top: 1.5rem; }
-.stats b { display: block; font-size: 1.5rem; line-height: 1.4; font-weight: 400; color: var(--text); }
+.stats b { display: block; font-size: .75rem; line-height: 1.6; font-weight: 400; color: var(--text); }
 
 @media (max-width: 680px) {
   body { padding: 1rem 1rem .9rem; }
@@ -161,20 +162,21 @@ main { display: grid; align-items: center; padding-block: 1.5rem; }
   .pills { grid-column: 1 / -1; grid-row: 2; }
   .score { grid-template-columns: minmax(0, 1fr); }
   .score > :first-child { display: flex; gap: 2.5rem; }
-  .big { font-size: 3rem; margin: 0; }
+  .big { font-size: 1.5rem; margin: 0; }
   .keys { display: none; }
   footer { justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) {
   #caret.blink { animation: none; }
-  #words, #caret { transition: none; }
+  #words { transition: none; }
 }
 </style>
 </head>
 <body>
+<canvas id="sky" aria-hidden="true"></canvas>
 
 <header>
-  <div class="logo chrome">typerush<i></i></div>
+  <div class="logo chrome">SpaceTypePRO<i></i></div>
   <div class="pills chrome" id="pills" role="group" aria-label="Test settings">
     <div>
       <button type="button" data-toggle="punctuation">punctuation</button>
@@ -186,9 +188,6 @@ main { display: grid; align-items: center; padding-block: 1.5rem; }
     </div>
     <div id="amounts"></div>
   </div>
-  <button type="button" id="mute" class="chrome" aria-label="Mute sound" title="Mute sound">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4z"/><g class="waves"><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18.5 6.5a8 8 0 0 1 0 11"/></g><path class="cross" d="m16 9.5 5 5m0-5-5 5"/></svg>
-  </button>
 </header>
 
 <main>
@@ -269,12 +268,12 @@ const caret = document.createElement('div');
 caret.id = 'caret';
 
 /* ---------- Settings ---------- */
-const settings = { mode: 'time', time: 30, words: 25, punctuation: false, numbers: false, muted: false, theme: 'serika' };
+const settings = { mode: 'time', time: 30, words: 25, punctuation: false, numbers: false, theme: 'serika' };
 try {
   const s = JSON.parse(localStorage.getItem('typing-test')) || {};
   if (AMOUNTS[s.mode]) settings.mode = s.mode;
   for (const m of ['time', 'words']) if (AMOUNTS[m].includes(s[m])) settings[m] = s[m];
-  for (const k of ['punctuation', 'numbers', 'muted']) if (typeof s[k] === 'boolean') settings[k] = s[k];
+  for (const k of ['punctuation', 'numbers']) if (typeof s[k] === 'boolean') settings[k] = s[k];
   if (THEMES.includes(s.theme)) settings.theme = s.theme;
 } catch { /* storage blocked or corrupt: keep defaults */ }
 const save = () => { try { localStorage.setItem('typing-test', JSON.stringify(settings)); } catch { /* private mode */ } };
@@ -365,9 +364,33 @@ function place(instant) {
   const x = at.offsetLeft + (n ? ch : 0) - 1;
   const row = rowOf(at);
   if (instant) list.classList.add('snap');
-  caret.style.transform = `translate3d(${x}px, ${row * lineH + caretTop}px, 0)`;
+  glide.tx = x;
+  glide.ty = row * lineH + caretTop;
+  if (instant || calm.matches) landCaret();
   list.style.transform = `translate3d(0, ${-Math.max(0, row - 1) * lineH}px, 0)`;
   if (instant) { void list.offsetWidth; list.classList.remove('snap'); }
+}
+
+/* The caret follows its target as a critically damped spring, stepped once per
+   screen frame. It keeps its speed from one letter to the next, so fast typing
+   reads as one continuous glide, and it settles exactly on the letter. */
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const STIFF = 50;                       // per second: about 0.1s to settle
+const glide = { x: 0, y: 0, vx: 0, vy: 0, tx: 0, ty: 0 };
+const drawCaret = () => { caret.style.transform = `translate3d(${glide.x}px, ${glide.y}px, 0)`; };
+function landCaret() {
+  glide.x = glide.tx; glide.y = glide.ty; glide.vx = glide.vy = 0;
+  drawCaret();
+}
+function moveCaret(dt) {
+  const dx = glide.x - glide.tx, dy = glide.y - glide.ty;
+  if (!dx && !dy) return;
+  if (Math.hypot(dx, dy) < 0.05 && Math.hypot(glide.vx, glide.vy) < 5) return landCaret();
+  const k = Math.exp(-STIFF * dt);      // exact solution, so the path is the same at any frame rate
+  const ax = glide.vx + STIFF * dx, ay = glide.vy + STIFF * dy;
+  glide.x = glide.tx + (dx + ax * dt) * k; glide.vx = (glide.vx - STIFF * ax * dt) * k;
+  glide.y = glide.ty + (dy + ay * dt) * k; glide.vy = (glide.vy - STIFF * ay * dt) * k;
+  drawCaret();
 }
 
 let blinkTimer;
@@ -412,7 +435,6 @@ function press(c) {
     if (!w.typed) return;
     const ok = w.typed === w.target;
     count(ok, now);
-    thock(ok, true);
     w.done = true;
     if (!ok) w.el.classList.add('bad');
     if (cur === words.length - 1) return finish(now);
@@ -424,7 +446,6 @@ function press(c) {
     const i = w.typed.length;
     const ok = c === w.target[i];
     count(ok, now);
-    thock(ok, false);
     if (i < w.target.length) {
       w.el.children[i].className = ok ? 'ok' : 'no';
       w.typed += c;
@@ -451,7 +472,7 @@ function erase(wholeWord) {
     prev.done = prev.spaced = false;
     prev.el.classList.remove('bad');
     cur--;
-    if (!wholeWord) { thock(true, false); return after(now); }
+    if (!wholeWord) return after(now);
   }
   const w = words[cur];
   do {
@@ -459,7 +480,6 @@ function erase(wholeWord) {
     else w.el.children[w.typed.length - 1].className = '';
     w.typed = w.typed.slice(0, -1);
   } while (wholeWord && w.typed);
-  thock(true, false);
   after(now);
 }
 
@@ -639,45 +659,6 @@ canvas.addEventListener('pointermove', inspect);
 canvas.addEventListener('pointerdown', inspect);
 canvas.addEventListener('pointerleave', () => { hover = -1; draw(); });
 
-/* ---------- Sound ----------
-   A thock is a short filtered noise click over a falling low sine. Mistakes
-   get the same key, lower and duller. */
-let audio, noise, out;
-function thock(ok, isSpace) {
-  if (settings.muted) return;
-  try {
-    if (!audio) {
-      audio = new (window.AudioContext || window.webkitAudioContext)();
-      out = audio.createGain();
-      out.gain.value = 0.3;
-      out.connect(audio.destination);
-      noise = audio.createBuffer(1, Math.ceil(audio.sampleRate * 0.03), audio.sampleRate);
-      const d = noise.getChannelData(0);
-      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    }
-    if (audio.state !== 'running') audio.resume().catch(() => {});
-    const t = audio.currentTime, vary = 0.94 + Math.random() * 0.12;
-    const pitch = vary * (ok ? (isSpace ? 0.8 : 1) : 0.62);
-
-    const click = audio.createBufferSource(), filter = audio.createBiquadFilter(), cg = audio.createGain();
-    click.buffer = noise;
-    filter.type = 'bandpass'; filter.frequency.value = 1900 * pitch; filter.Q.value = 0.9;
-    cg.gain.setValueAtTime(ok ? 0.5 : 0.35, t);
-    cg.gain.exponentialRampToValueAtTime(0.001, t + 0.022);
-    click.connect(filter).connect(cg).connect(out);
-    click.start(t);
-
-    const thud = audio.createOscillator(), tg = audio.createGain(), len = ok ? 0.06 : 0.1;
-    thud.frequency.setValueAtTime(210 * pitch, t);
-    thud.frequency.exponentialRampToValueAtTime(85 * pitch, t + len);
-    tg.gain.setValueAtTime(0.0001, t);
-    tg.gain.exponentialRampToValueAtTime(ok ? 0.55 : 0.8, t + 0.003);
-    tg.gain.exponentialRampToValueAtTime(0.001, t + len);
-    thud.connect(tg).connect(out);
-    thud.start(t); thud.stop(t + len + 0.01);
-  } catch { /* no audio device: stay silent */ }
-}
-
 /* ---------- Input ---------- */
 const isButton = (el) => el instanceof HTMLButtonElement;
 
@@ -738,7 +719,6 @@ function syncControls() {
   document.querySelectorAll('[data-mode]').forEach((b) => press(b, b.dataset.mode === settings.mode));
   document.querySelectorAll('[data-toggle]').forEach((b) => press(b, settings[b.dataset.toggle]));
   document.querySelectorAll('[data-set-theme]').forEach((b) => press(b, b.dataset.setTheme === settings.theme));
-  press($('mute'), settings.muted);
   root.dataset.palette = settings.theme;
 }
 $('amounts').innerHTML = '<button type="button"></button>'.repeat(3);
@@ -758,11 +738,110 @@ $('themes').addEventListener('click', (e) => {
   settings.theme = b.dataset.setTheme;
   save(); syncControls(); draw();
 });
-$('mute').addEventListener('click', () => { settings.muted = !settings.muted; save(); syncControls(); });
 document.querySelectorAll('.restart').forEach((b) => b.addEventListener('click', () => {
   reset();
   ghost.focus({ preventScroll: true });
 }));
+
+/* ---------- Sky ----------
+   Drifting lights, twinkling stars and comets on one canvas behind the page.
+   Every glow is painted once into a small sprite and then only stamped, which
+   keeps a frame cheap. Speeds are per second, not per frame. */
+const sky = $('sky'), sg = sky.getContext('2d');
+const TAU = Math.PI * 2, between = (a, b) => a + Math.random() * (b - a);
+let skyW = 0, skyH = 0, skyT = 0, nextComet = 0.4, comets = [];
+
+function sprite(w, h, paint) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  paint(c.getContext('2d'));
+  return c;
+}
+const glow = (rgb) => sprite(128, 128, (g) => {
+  const f = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  for (const [at, a] of [[0, 1], [0.25, 0.6], [0.5, 0.25], [0.75, 0.07], [1, 0]]) f.addColorStop(at, `rgba(${rgb},${a})`);
+  g.fillStyle = f; g.fillRect(0, 0, 128, 128);
+});
+const tail = (rgb) => sprite(256, 16, (g) => {      // points right; the head is at x = 256
+  const f = g.createLinearGradient(0, 0, 256, 0);
+  f.addColorStop(0, `rgba(${rgb},0)`); f.addColorStop(0.6, `rgba(${rgb},.22)`); f.addColorStop(1, `rgba(${rgb},.95)`);
+  g.fillStyle = f;
+  g.beginPath(); g.moveTo(0, 8); g.lineTo(256, 5); g.lineTo(256, 11); g.fill();
+});
+// Big faint glows show rings on 8-bit screens, so these get a smooth falloff with grain in it.
+const haze = (rgb) => sprite(512, 512, (g) => {
+  const img = g.createImageData(512, 512), [r, gr, b] = rgb.split(',').map(Number);
+  for (let y = 0, i = 0; y < 512; y++) for (let x = 0; x < 512; x++, i += 4) {
+    const d = Math.hypot(x - 255.5, y - 255.5) / 256;
+    const a = d < 1 ? (1 - d * d) ** 3 : 0;
+    img.data[i] = r; img.data[i + 1] = gr; img.data[i + 2] = b;
+    img.data[i + 3] = a ? 255 * (a + (Math.random() - 0.5) * 0.09 * Math.min(1, a * 8)) : 0;
+  }
+  g.putImageData(img, 0, 0);
+});
+const HUES = ['255,236,200', '214,160,226', '160,205,255'];
+const glows = HUES.map(glow), tails = HUES.map(tail), white = glow('255,255,255');
+const lights = [['168,101,181', 0.18, 0.25, 0.42], ['236,128,92', 0.85, 0.9, 0.4], ['92,120,220', 0.8, 0.12, 0.38], ['168,101,181', 0.3, 1, 0.34]]
+  .map(([rgb, x, y, size], i) => ({ img: haze(rgb), x, y, size, phase: i * 1.7, pace: 0.1 + i * 0.025 }));
+const stars = Array.from({ length: 110 }, () => ({ x: Math.random(), y: Math.random(), r: between(1.2, 3.6), phase: between(0, TAU), pace: between(0.5, 1.8) }));
+
+function sizeSky() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  skyW = innerWidth; skyH = innerHeight;
+  sky.width = Math.round(skyW * dpr); sky.height = Math.round(skyH * dpr);
+  sg.setTransform(sky.width / skyW, 0, 0, sky.height / skyH, 0, 0);
+  if (calm.matches) paintSky(0);
+}
+
+function launchComet() {
+  const angle = between(0.3, 0.62), left = Math.random() < 0.3;   // mostly falling to the right
+  const len = between(130, 280), speed = between(320, 620), hue = rand(HUES.length);
+  const x = left ? between(0.4, 1.15) * skyW : between(-0.15, 0.6) * skyW;
+  comets.push({ x, y: between(-0.1, 0.45) * skyH, a: left ? Math.PI - angle : angle, len, speed, hue, age: 0, life: between(1.3, 2.4) });
+}
+
+function paintSky(dt) {
+  skyT += dt;
+  sg.clearRect(0, 0, skyW, skyH);
+  const span = Math.max(skyW, skyH);
+  for (const l of lights) {
+    const s = l.size * span * (1 + 0.08 * Math.sin(skyT * l.pace * 2 + l.phase)) * 2;
+    sg.globalAlpha = 0.2 + 0.06 * Math.sin(skyT * l.pace * 3 + l.phase);
+    sg.drawImage(l.img, (l.x + 0.07 * Math.sin(skyT * l.pace + l.phase)) * skyW - s / 2, (l.y + 0.07 * Math.cos(skyT * l.pace * 0.8 + l.phase)) * skyH - s / 2, s, s);
+  }
+  for (const s of stars) {
+    sg.globalAlpha = 0.35 + 0.3 * Math.sin(skyT * s.pace + s.phase);
+    sg.drawImage(white, s.x * skyW - s.r, s.y * skyH - s.r, s.r * 2, s.r * 2);
+  }
+  if (!calm.matches && skyT > nextComet) { launchComet(); nextComet = skyT + between(0.7, 2.1); }
+  comets = comets.filter((c) => (c.age += dt) < c.life);
+  for (const c of comets) {
+    c.x += Math.cos(c.a) * c.speed * dt;
+    c.y += Math.sin(c.a) * c.speed * dt;
+    sg.globalAlpha = 0.85 * Math.min(1, c.age / 0.25, (c.life - c.age) / 0.5);
+    sg.save();
+    sg.translate(c.x, c.y); sg.rotate(c.a);
+    sg.drawImage(tails[c.hue], -c.len, -4, c.len, 8);
+    sg.drawImage(glows[c.hue], -11, -11, 22, 22);
+    sg.drawImage(white, -4, -4, 8, 8);
+    sg.restore();
+  }
+}
+
+/* One loop, once per screen frame, for the caret and the sky. The browser
+   pauses it in a hidden tab. */
+let lastFrame = 0;
+function frame(now) {
+  const dt = Math.min((now - lastFrame) / 1000, 0.05);
+  lastFrame = now;
+  if (dt > 0) {
+    moveCaret(dt);
+    if (!calm.matches) paintSky(dt);
+  }
+  requestAnimationFrame(frame);
+}
+addEventListener('resize', sizeSky);
+calm.addEventListener('change', sizeSky);
 
 /* ---------- Start ---------- */
 let lastWidth = 0;
@@ -781,6 +860,8 @@ list.append(caret);
 measure();
 lastWidth = viewport.clientWidth;
 reset();
+sizeSky();
+requestAnimationFrame(frame);
 })();
 </script>
 </body>
