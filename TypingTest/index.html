@@ -28,7 +28,7 @@
   --error: #ca4754;
   --error-extra: #7e2a33;
   --pill: #2c2e31;
-  --letter: #A865B5;      /* sunset purple: letters still to type */
+  --letter: #A865B5;      /* sunset purple: letters still to type, and all interface text and icons */
   --letter-done: #f0dff4; /* the same hue, almost white: letters typed correctly */
 
   --font-size: 1.75rem;
@@ -58,7 +58,7 @@ body {
   margin: 0; min-height: 100vh; min-height: 100dvh;
   display: grid; grid-template-rows: auto 1fr auto;
   padding: 1.75rem 2rem 1.25rem;
-  color: var(--text); line-height: 1.5;
+  color: var(--letter); line-height: 1.5;
   font-family: 'JetBrains Mono', ui-monospace, Menlo, Consolas, 'DejaVu Sans Mono', monospace;
   -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
 }
@@ -66,11 +66,11 @@ body {
 .focus #sky { opacity: .55; }          /* quieter behind the words while typing */
 header, main, footer { width: 100%; max-width: 920px; margin-inline: auto; }
 button {
-  display: block; font: inherit; color: var(--sub); background: none; border: 0; padding: .4em .6em;
+  display: block; font: inherit; color: var(--letter); background: none; border: 0; padding: .4em .6em;
   border-radius: .4em; cursor: pointer; transition: color 120ms;
 }
 button:hover { color: var(--text); }
-button[aria-pressed="true"] { color: var(--caret); }
+button[aria-pressed="true"] { background: linear-gradient(var(--letter), var(--letter)) center calc(100% - .15em) / calc(100% - 1.2em) 2px no-repeat; }   /* chosen: underlined, same colour */
 button:focus-visible { outline: 2px solid var(--caret); outline-offset: 1px; }
 .sr {
   position: absolute; width: 1px; height: 1px; overflow: hidden;
@@ -78,7 +78,7 @@ button:focus-visible { outline: 2px solid var(--caret); outline-offset: 1px; }
 }
 
 header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: .75rem; }
-.logo { justify-self: start; padding: 0; color: var(--text); font-size: 1.15rem; font-weight: 700; letter-spacing: -.02em; }
+.logo { justify-self: start; padding: 0; color: var(--letter); font-size: 1.15rem; font-weight: 700; letter-spacing: -.02em; }
 .logo i { display: inline-block; width: 2px; height: 1.05em; margin-left: 3px; background: var(--caret); vertical-align: -.17em; }
 .restart svg { width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
@@ -89,7 +89,7 @@ header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center
 .pills > div { display: flex; }
 .pills > div + div::before { content: ''; width: 2px; margin: .5em .4em; border-radius: 1px; background: var(--bg); }
 
-footer { min-height: 1.9rem; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1.5rem; font-size: .72rem; color: var(--sub); }
+footer { min-height: 1.9rem; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem 1.5rem; font-size: .72rem; color: var(--letter); }
 .themes { display: flex; flex-wrap: wrap; margin-right: -.6em; }
 kbd { display: inline-block; font: inherit; padding: .1em .45em; border-radius: .3em; background: var(--pill); }
 
@@ -113,19 +113,18 @@ main { display: grid; align-items: center; padding-block: 1.5rem; }
 #menu h1 { margin: 0 0 2rem; font-size: 1.1rem; font-weight: 500; }
 .offline { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; }
 .offline p { margin: 0; font-size: .8rem; }
-.offline .value { font-size: 3.5rem; line-height: 1.25; font-weight: 500; color: var(--caret); }
+.offline .value { font-size: 3.5rem; line-height: 1.25; font-weight: 500; }
 .bar { height: 4px; margin: .5rem auto .6rem; max-width: 11rem; border-radius: 2px; background: var(--pill); overflow: hidden; }
 .bar i { display: block; height: 100%; border-radius: 2px; background: var(--caret); }
 .bar.none { visibility: hidden; }
-#start { margin: 2.5rem auto 0; padding: .65em 1.8em; background: var(--caret); color: var(--bg); font-weight: 700; }
-#start:hover { color: var(--bg); filter: brightness(1.1); }
+#start { margin: 2.5rem auto 0; padding: .65em 1.8em; border: 2px solid var(--letter); font-weight: 700; }
 #start:focus-visible { outline-offset: 3px; }
 
 /* ---------- Typing stage ----------
    Every letter is a cell a whole number of pixels wide, so offsetLeft (which
    the browser rounds) is always exact, and a late font swap cannot reflow. */
 #stage { position: relative; }
-#counter { height: 2.6rem; padding-left: 4px; font-size: 1.5rem; line-height: 2.2rem; color: var(--caret); opacity: 0; transition: opacity 150ms; }
+#counter { height: 2.6rem; padding-left: 4px; font-size: 1.5rem; line-height: 2.2rem; color: var(--letter); opacity: 0; transition: opacity 150ms; }
 .running #counter { opacity: 1; }
 #viewport {
   position: relative; overflow: hidden; contain: layout paint;
@@ -162,16 +161,16 @@ main { display: grid; align-items: center; padding-block: 1.5rem; }
 
 /* ---------- Results ---------- */
 .score { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 1.5rem 2rem; align-items: center; }
-.label { color: var(--sub); font-size: .7rem; line-height: 1.4; }
-.big { color: var(--caret); font-size: 1.875rem; line-height: 1.2; font-weight: 500; letter-spacing: -.04em; margin-bottom: .6rem; }
-.legend { display: flex; flex-wrap: wrap; gap: .2rem 1.2rem; font-size: .75rem; line-height: 1.5; color: var(--sub); padding-bottom: .4rem; }
+.label { color: var(--letter); font-size: .7rem; line-height: 1.4; }
+.big { color: var(--letter); font-size: 1.875rem; line-height: 1.2; font-weight: 500; letter-spacing: -.04em; margin-bottom: .6rem; }
+.legend { display: flex; flex-wrap: wrap; gap: .2rem 1.2rem; font-size: .75rem; line-height: 1.5; color: var(--letter); padding-bottom: .4rem; }
 .legend i { display: inline-block; vertical-align: middle; margin-right: .5em; }
 .legend .l { width: 14px; height: 2px; background: var(--caret); }
 .legend .e { width: 3px; height: 10px; border-radius: 1px; background: var(--error); }
-#readout { margin-left: auto; color: var(--text); }
+#readout { margin-left: auto; color: var(--letter); }
 #chart { display: block; width: 100%; height: 210px; touch-action: pan-y; }
 .stats { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem 2rem; margin-top: 1.5rem; }
-.stats b { display: block; font-size: .75rem; line-height: 1.6; font-weight: 400; color: var(--text); }
+.stats b { display: block; font-size: .75rem; line-height: 1.6; font-weight: 400; color: var(--letter); }
 
 @media (max-width: 680px) {
   body { padding: 1rem 1rem .9rem; }
@@ -679,7 +678,8 @@ function draw() {
   plot = { X, pts };
 
   g.font = `11px ${getComputedStyle(body).fontFamily}`;
-  g.fillStyle = g.strokeStyle = sub;
+  g.fillStyle = color('--letter');
+  g.strokeStyle = sub;
   g.lineWidth = 1;
   g.textAlign = 'right'; g.textBaseline = 'middle';
   for (let v = 0; v <= yMax; v += yStep) {
