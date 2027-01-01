@@ -9,7 +9,7 @@ The approach is deliberately classical rather than learned:
 
 1. **Find the module.** The laminate is the bright region on a dark background;
    a blur + Otsu threshold + largest-contour search isolates it.
-2. **Rectify it.** Fit a quadrilateral to that contour and warp it to a
+2. **Rectify it.** Fit four straight sides to that contour and warp it to a
    rectangle. EL photographs are almost never taken square-on, and an
    uncorrected perspective makes every cell in the far row a different size —
    which the classifier then reads as a defect signal.
@@ -145,12 +145,80 @@ def _inset_quadrilateral(
         )
         sides.append((start if on_border else start + distance * inward, direction))
 
-    inset = []
+    inset = _intersect_sides(sides)
+    return corners if inset is None else inset
+
+
+def _intersect_sides(sides: list[tuple[np.ndarray, np.ndarray]]) -> np.ndarray | None:
+    """Corners of a quad from its four sides, each a (point, direction) pair.
+
+    Corner ``i`` is where side ``i - 1`` meets side ``i``. Returns ``None`` if
+    two neighbouring sides are close to parallel.
+    """
+    corners = []
     for i in range(4):
         (p, u), (q, v) = sides[i - 1], sides[i]
-        t, _ = np.linalg.solve(np.column_stack([u, -v]), q - p)
-        inset.append(p + t * u)
-    return np.array(inset, dtype=np.float32)
+        system = np.column_stack([u, -v])
+        if abs(np.linalg.det(system)) < 0.2:
+            return None
+        t, _ = np.linalg.solve(system, q - p)
+        corners.append(p + t * u)
+    return np.array(corners, dtype=np.float32)
+
+
+def _fit_sides(
+    contour: np.ndarray, tolerance: float, min_support: float = 0.06
+) -> np.ndarray | None:
+    """Fit the laminate as four straight sides, ignoring notches in the contour.
+
+    A dead cell on the border has almost no texture, so it is missing from the
+    mask and leaves a notch. A polygon fitted to that contour runs through the
+    notch, and a dead corner cell drags a whole corner inward. The live cells in
+    the same row still mark the true edge, so take the convex hull (which spans
+    notches) and, for each side, keep the hull edge that the most contour points
+    actually lie on. The diagonal a hull draws across a missing corner touches
+    the contour only at its two ends, so it loses.
+
+    Returns ``None`` if any side is supported over less than ``min_support`` of
+    its length (less than one live cell in a 6x10 or 6x12 module), leaving the
+    caller to fall back.
+    """
+    points = contour.reshape(-1, 2).astype(np.float64)
+    # clockwise=False because OpenCV's flag assumes y up; in image coordinates
+    # this runs clockwise, matching _order_corners.
+    hull = cv2.convexHull(contour, clockwise=False).reshape(-1, 2).astype(np.float64)
+    starts, ends = hull, np.roll(hull, -1, axis=0)
+    lengths = np.linalg.norm(ends - starts, axis=1)
+    keep = lengths > 2 * tolerance             # shorter edges have no stable angle
+    starts, directions = starts[keep], ((ends - starts)[keep] / lengths[keep, None])
+
+    box = _order_corners(cv2.boxPoints(cv2.minAreaRect(contour))).astype(np.float64)
+    sides = []
+    for i in range(4):
+        reference = box[(i + 1) % 4] - box[i]
+        extent = float(np.linalg.norm(reference))
+        reference /= extent
+
+        best, best_support = None, 0
+        for start, direction in zip(starts, directions):
+            if direction @ reference < 0.85:   # within ~30 degrees of this side
+                continue
+            offset = points - start
+            distance = np.abs(offset[:, 0] * direction[1] - offset[:, 1] * direction[0])
+            inliers = points[distance <= tolerance]
+            # Count distinct positions along the side, so that a contour doubling
+            # back on itself is not counted twice.
+            support = len(np.unique(np.round((inliers - start) @ direction)))
+            if support > best_support:
+                best, best_support = inliers, support
+        if best is None or best_support < min_support * extent:
+            return None
+
+        vx, vy, x, y = cv2.fitLine(best.astype(np.float32), cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()
+        direction = np.array([vx, vy], dtype=np.float64)
+        sides.append((np.array([x, y], dtype=np.float64),
+                      direction if direction @ reference > 0 else -direction))
+    return _intersect_sides(sides)
 
 
 def find_module_corners(image: np.ndarray, min_area_fraction: float = 0.15) -> np.ndarray | None:
@@ -209,7 +277,7 @@ def find_module_corners(image: np.ndarray, min_area_fraction: float = 0.15) -> n
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (kernel_size, kernel_size))
     binary = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, kernel)
 
-    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    contours, _ = cv2.findContours(binary, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
     if not contours:
         logger.warning("No contours found; skipping perspective correction.")
         return None
@@ -224,22 +292,30 @@ def find_module_corners(image: np.ndarray, min_area_fraction: float = 0.15) -> n
     # The texture window reacts before it is fully on the laminate, so the
     # outline lands outside the true edge. Uncorrected, every border cell is
     # cropped with a strip of dark background, which the classifier reads as
-    # damage. The full overshoot would be half a window; half of *that* is what
-    # minimised crop error on real ELPV modules, and it errs towards keeping
-    # background rather than cutting into a cell. Applied to the fitted quad,
-    # not by eroding the mask, because erosion detaches dead edge cells.
-    overshoot = 0.5 * (window // 2)
+    # damage. The full overshoot would be half a window; the fractions of it
+    # used below are what minimised crop error on real ELPV modules. Applied to
+    # the fitted quad, not by eroding the mask, because erosion detaches dead
+    # edge cells.
+    half_window = window // 2
 
-    # Try progressively looser polygon approximations for a 4-gon. This path
-    # handles genuine perspective, where the laminate is a general trapezoid
-    # that a rotated rectangle cannot represent.
+    # Preferred: four straight sides, which is exact under perspective and is not
+    # fooled by dead cells on the border. The contour must still fill most of the
+    # quad, otherwise the shape is not a module; an entirely dead row leaves 83%.
+    corners = _fit_sides(largest, tolerance=max(2.0, 0.25 * window))
+    if corners is not None and _is_valid_quadrilateral(corners, contour_area):
+        quad_area = float(cv2.contourArea(corners.reshape(-1, 1, 2)))
+        if contour_area / quad_area >= 0.75:
+            return _inset_quadrilateral(corners, 0.75 * half_window, gray.shape)
+
+    # Otherwise try progressively looser polygon approximations for a 4-gon.
+    # These cut slightly inside a ragged contour, hence the smaller inset.
     perimeter = cv2.arcLength(largest, True)
     for epsilon_factor in (0.02, 0.03, 0.05, 0.08):
         approximation = cv2.approxPolyDP(largest, epsilon_factor * perimeter, True)
         if len(approximation) == 4:
             corners = _order_corners(approximation)
             if _is_valid_quadrilateral(corners, contour_area):
-                return _inset_quadrilateral(corners, overshoot, gray.shape)
+                return _inset_quadrilateral(corners, 0.5 * half_window, gray.shape)
 
     # Fall back to the minimum-area rotated rectangle. It cannot express
     # perspective, but it is far more stable than approxPolyDP on a ragged
@@ -259,7 +335,7 @@ def find_module_corners(image: np.ndarray, min_area_fraction: float = 0.15) -> n
         return None
 
     logger.info("Using minAreaRect for module corners.")
-    return _inset_quadrilateral(corners, overshoot, gray.shape)
+    return _inset_quadrilateral(corners, 0.5 * half_window, gray.shape)
 
 
 def rectify_module(
@@ -369,6 +445,19 @@ def split_into_cells(
     return cells
 
 
+def _shape_mismatch(corners: np.ndarray, rows: int, columns: int) -> float:
+    """How far the outline's aspect ratio is from ``columns:rows``, as a fraction.
+
+    Cells are square, so the two should agree. An edge row that is completely
+    black is indistinguishable from the background and cannot be found at all,
+    but losing it changes the shape: 20% for one row of six.
+    """
+    top, right, bottom, left = (
+        float(np.linalg.norm(corners[(i + 1) % 4] - corners[i])) for i in range(4)
+    )
+    return abs((top + bottom) / (left + right) * rows / columns - 1.0)
+
+
 def crop_module(
     image: np.ndarray,
     rows: int = 6,
@@ -387,6 +476,13 @@ def crop_module(
         rectified, corners = rectify_module(image)
     else:
         rectified, corners = image, None
+
+    if corners is not None and _shape_mismatch(corners, rows, columns) > 0.08:
+        logger.warning(
+            "The panel outline does not have the shape of a %dx%d panel, so the cells may "
+            "be cut in the wrong places. Check the rows and columns settings, and whether "
+            "a whole edge row of the panel is completely black.", rows, columns,
+        )
 
     cells = split_into_cells(rectified, rows=rows, columns=columns, cell_size=cell_size)
     logger.info("Cropped module into %d cells (%dx%d)", len(cells), rows, columns)

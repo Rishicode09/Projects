@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import cv2
 import numpy as np
 import pandas as pd
 import pytest
@@ -320,6 +321,60 @@ def test_outline_does_not_spill_into_the_background():
         assert side.max() <= 68, "outline cuts into the cells"
 
 
+def module_with_dead_cells(dead: list[int], level: int = 14) -> tuple[np.ndarray, np.ndarray]:
+    """A 6x10 module seen in perspective, plus its true outer corners.
+
+    Dead cells are flat and dim, so they have no texture for the detector.
+    """
+    cell, gap, rows, columns = 120, 4, 6, 10
+    rng = np.random.default_rng(3)
+    height, width = rows * (cell + gap) - gap, columns * (cell + gap) - gap
+    module = np.full((height, width), 18, dtype=np.uint8)
+    for index in range(rows * columns):
+        y, x = (index // columns) * (cell + gap), (index % columns) * (cell + gap)
+        patch = np.full((cell, cell), level, dtype=np.uint8)
+        if index not in dead:
+            patch = (190 + rng.normal(0, 12, (cell, cell))).clip(0, 255).astype(np.uint8)
+            patch[:, cell // 2 - 2 : cell // 2 + 2] = 90
+        module[y : y + cell, x : x + cell] = patch
+
+    source = np.float32([[0, 0], [width, 0], [width, height], [0, height]])
+    target = source + np.float32([[130, 140], [110, 90], [80, 130], [150, 110]])
+    warp = cv2.getPerspectiveTransform(source, target)
+    return cv2.warpPerspective(module, warp, (width + 240, height + 240), borderValue=6), target
+
+
+@pytest.mark.parametrize("dead", [
+    [],
+    [57, 58, 59],                           # bottom-right corner
+    [50, 51, 52, 53, 54],                   # half the bottom row
+    [51, 52, 53, 54, 55, 56, 57, 58, 59],   # all but one of the bottom row
+    [9, 19, 29],                            # down the right-hand side
+    [0, 59],                                # opposite corners
+])
+def test_dead_edge_cells_do_not_cut_into_the_outline(dead):
+    """Regression: the outline ran through the notch that dead cells leave."""
+    image, truth = module_with_dead_cells(dead)
+    corners = find_module_corners(image)
+    assert corners is not None
+    # A tenth of a cell; the old polygon fit was out by up to a whole one.
+    assert np.linalg.norm(corners - truth, axis=1).max() < 12
+
+
+def test_an_invisible_edge_row_is_reported(caplog):
+    """A fully black row cannot be found, so the crop must not pass silently."""
+    image, _ = module_with_dead_cells(list(range(50, 60)), level=6)
+    with caplog.at_level("WARNING"):
+        crop_module(image, rows=6, columns=10)
+    assert "does not have the shape" in caplog.text
+
+    caplog.clear()
+    image, _ = module_with_dead_cells([])
+    with caplog.at_level("WARNING"):
+        crop_module(image, rows=6, columns=10)
+    assert "does not have the shape" not in caplog.text
+
+
 def test_outline_on_the_image_border_is_not_moved_inward():
     quad = np.float32([[0, 0], [199, 0], [199, 99], [0, 99]])
     assert np.allclose(_inset_quadrilateral(quad, 5, (100, 200)), quad)
@@ -378,7 +433,8 @@ def test_augmentation_does_not_introduce_black_borders():
     for _ in range(15):
         out = transform(image=image)["image"]
         # A rotated image with constant padding would show near-zero corners.
-        assert out.min() > 30
+        # Average over a patch: simulated sensor noise can darken single pixels.
+        assert cv2.blur(out, (9, 9)).min() > 30
 
 
 # ------------------------------------------------------------------- model
