@@ -56,7 +56,7 @@ class ElpvSample:
     probability: float      # raw graded annotation, retained for the physics model
     wafer_type: str
     label: int              # 0 = functional, 1 = cracked
-    module_id: int          # pseudo-module, see splits.assign_pseudo_modules
+    module_id: int          # real ID if published, else splits.assign_pseudo_modules
 
 
 def snap_to_level(probability: float) -> float:
@@ -103,20 +103,24 @@ def load_index(
     """Read the ELPV annotations into a dataframe of absolute image paths.
 
     Returns columns ``path``, ``probability`` (graded, 0-1), ``wafer_type`` and
-    ``label`` (binary). ``module_id`` is added separately by
-    :func:`splits.assign_pseudo_modules` so the raw index stays a faithful
-    mirror of the upstream file.
+    ``label`` (binary), plus ``module_id`` when the release publishes it (a
+    fourth column, added in elpv-dataset 1.1.0). Older releases have no module
+    IDs; :func:`splits.assign_pseudo_modules` estimates them instead.
     """
     labels_csv = find_labels_csv(Path(root))
     base_dir = labels_csv.parent
 
-    # Upstream file is whitespace-separated: "images/cell0001.png  1.0  mono"
-    frame = pd.read_csv(
-        labels_csv,
-        sep=r"\s+",
-        header=None,
-        names=["rel_path", "probability", "wafer_type"],
-    )
+    # Upstream file is whitespace-separated: "images/cell0001.png  1.0  mono",
+    # followed by a module ID from release 1.1.0 on. Count the columns before
+    # naming them: given too few names, pandas silently shifts every column.
+    frame = pd.read_csv(labels_csv, sep=r"\s+", header=None)
+    names = ["rel_path", "probability", "wafer_type", "module_id"]
+    if frame.shape[1] not in (3, 4):
+        raise ValueError(
+            f"{labels_csv} has {frame.shape[1]} columns; expected 3 (older ELPV "
+            "releases) or 4 (1.1.0 onwards, with a module ID)."
+        )
+    frame.columns = names[: frame.shape[1]]
 
     frame["path"] = [base_dir / rel for rel in frame["rel_path"]]
     frame["label"] = (frame["probability"] >= defect_threshold).astype(int)

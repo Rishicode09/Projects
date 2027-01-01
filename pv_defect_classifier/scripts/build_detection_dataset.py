@@ -34,7 +34,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from pvdefect.data.elpv import load_index  # noqa: E402
-from pvdefect.data.splits import assign_pseudo_modules, split_by_module  # noqa: E402
+from pvdefect.data.splits import ensure_module_ids, split_by_module  # noqa: E402
 from pvdefect.detection.dataset import build_yolo_dataset  # noqa: E402
 from pvdefect.detection.pseudo_label import draw_proposals, propose_regions  # noqa: E402
 
@@ -87,7 +87,7 @@ def main() -> None:
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)-7s %(message)s")
 
-    frame = assign_pseudo_modules(load_index(args.data_root, args.defect_threshold))
+    frame = ensure_module_ids(load_index(args.data_root, args.defect_threshold))
     splits = split_by_module(frame, seed=args.seed)
 
     data_yaml = build_yolo_dataset(

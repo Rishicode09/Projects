@@ -20,7 +20,7 @@ import torch
 from .config import Config
 from .data.dataset import build_dataloaders
 from .data.elpv import load_index, positive_weight
-from .data.splits import assign_pseudo_modules, split_by_module, split_random
+from .data.splits import ensure_module_ids, split_by_module, split_random
 from .evaluate import best_threshold, collect_predictions, compute_metrics, format_report
 from .models.classifier import build_model
 from .report import plain_model_report, training_plan
@@ -184,7 +184,7 @@ def train(config: Config) -> dict:
     output_dir.mkdir(parents=True, exist_ok=True)
     logger.info("Training on %s", device)
 
-    frame = assign_pseudo_modules(
+    frame = ensure_module_ids(
         load_index(Path(config.data.root), config.data.defect_threshold),
         config.data.cells_per_module,
     )

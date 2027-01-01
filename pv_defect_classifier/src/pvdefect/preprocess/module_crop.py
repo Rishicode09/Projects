@@ -122,6 +122,37 @@ def _is_valid_quadrilateral(
     return True
 
 
+def _inset_quadrilateral(
+    corners: np.ndarray, distance: float, image_shape: tuple[int, ...]
+) -> np.ndarray:
+    """Move each side of an ordered quad inward by ``distance`` pixels.
+
+    Sides are shifted and re-intersected, rather than scaling the corners
+    towards the centroid, so every edge moves by the same number of pixels
+    whatever the perspective. A side lying on the image border is left alone:
+    there is no background beyond it for the outline to have spilled into.
+    """
+    height, width = image_shape[:2]
+    points = corners.astype(np.float64)
+    sides = []
+    for i in range(4):
+        start, end = points[i], points[(i + 1) % 4]
+        direction = (end - start) / np.linalg.norm(end - start)
+        inward = np.array([-direction[1], direction[0]])    # corners run clockwise
+        on_border = any(
+            abs(start[axis] - limit) <= 2 and abs(end[axis] - limit) <= 2
+            for axis, limit in ((0, 0), (0, width - 1), (1, 0), (1, height - 1))
+        )
+        sides.append((start if on_border else start + distance * inward, direction))
+
+    inset = []
+    for i in range(4):
+        (p, u), (q, v) = sides[i - 1], sides[i]
+        t, _ = np.linalg.solve(np.column_stack([u, -v]), q - p)
+        inset.append(p + t * u)
+    return np.array(inset, dtype=np.float32)
+
+
 def find_module_corners(image: np.ndarray, min_area_fraction: float = 0.15) -> np.ndarray | None:
     """Locate the four corners of the laminate, or ``None`` if not confident.
 
@@ -190,6 +221,15 @@ def find_module_corners(image: np.ndarray, min_area_fraction: float = 0.15) -> n
                        100 * min_area_fraction)
         return None
 
+    # The texture window reacts before it is fully on the laminate, so the
+    # outline lands outside the true edge. Uncorrected, every border cell is
+    # cropped with a strip of dark background, which the classifier reads as
+    # damage. The full overshoot would be half a window; half of *that* is what
+    # minimised crop error on real ELPV modules, and it errs towards keeping
+    # background rather than cutting into a cell. Applied to the fitted quad,
+    # not by eroding the mask, because erosion detaches dead edge cells.
+    overshoot = 0.5 * (window // 2)
+
     # Try progressively looser polygon approximations for a 4-gon. This path
     # handles genuine perspective, where the laminate is a general trapezoid
     # that a rotated rectangle cannot represent.
@@ -199,7 +239,7 @@ def find_module_corners(image: np.ndarray, min_area_fraction: float = 0.15) -> n
         if len(approximation) == 4:
             corners = _order_corners(approximation)
             if _is_valid_quadrilateral(corners, contour_area):
-                return corners
+                return _inset_quadrilateral(corners, overshoot, gray.shape)
 
     # Fall back to the minimum-area rotated rectangle. It cannot express
     # perspective, but it is far more stable than approxPolyDP on a ragged
@@ -219,7 +259,7 @@ def find_module_corners(image: np.ndarray, min_area_fraction: float = 0.15) -> n
         return None
 
     logger.info("Using minAreaRect for module corners.")
-    return corners
+    return _inset_quadrilateral(corners, overshoot, gray.shape)
 
 
 def rectify_module(

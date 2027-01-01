@@ -7,10 +7,12 @@ share a wafer batch, an EL exposure, a busbar layout, and frequently the same
 crack running across neighbouring cells. Put one half of a cracked cell pair in
 train and the other in test and you are measuring memorisation.
 
-The upstream ``labels.csv`` does not publish module IDs, so we cannot do a
-perfect module-wise split. What we can do is exploit the fact that rows are
-ordered module by module, and cut the sequence into contiguous pseudo-modules.
-This is an approximation: it removes the dominant "same module, adjacent cell"
+From release 1.1.0 the upstream ``labels.csv`` publishes the real module of
+each cell, and the split uses it: no module spans two subsets.
+
+Older releases do not, so there we exploit the fact that rows are ordered
+module by module, and cut the sequence into contiguous pseudo-modules.
+That is an approximation: it removes the dominant "same module, adjacent cell"
 leak, but a pseudo-module boundary that lands mid-module still lets two cells
 of one real module fall on opposite sides of the split.
 
@@ -74,13 +76,24 @@ def assign_pseudo_modules(
     return frame
 
 
+def ensure_module_ids(
+    frame: pd.DataFrame,
+    cells_per_module: int = DEFAULT_CELLS_PER_MODULE,
+) -> pd.DataFrame:
+    """Keep the dataset's real module IDs if it has them, else estimate them."""
+    if "module_id" in frame.columns:
+        logger.info("Using the dataset's %d real module IDs.", frame["module_id"].nunique())
+        return frame
+    return assign_pseudo_modules(frame, cells_per_module)
+
+
 def split_by_module(
     frame: pd.DataFrame,
     val_fraction: float = 0.15,
     test_fraction: float = 0.15,
     seed: int = 0,
 ) -> dict[str, pd.DataFrame]:
-    """Split into train/val/test with no pseudo-module spanning two subsets.
+    """Split into train/val/test with no module spanning two subsets.
 
     Stratification is best-effort: whole modules move together, so the class
     balance of each subset can only approximate the global one.
@@ -88,7 +101,7 @@ def split_by_module(
     if not 0 < val_fraction + test_fraction < 1:
         raise ValueError("val_fraction + test_fraction must lie in (0, 1)")
 
-    frame = frame if "module_id" in frame.columns else assign_pseudo_modules(frame)
+    frame = ensure_module_ids(frame)
     rng = np.random.default_rng(seed)
 
     # Rank modules by mean severity, then deal them round-robin into buckets.
@@ -106,7 +119,7 @@ def split_by_module(
     n_val = max(1, int(round(val_fraction * n_modules)))
     if n_test + n_val >= n_modules:
         raise ValueError(
-            f"Only {n_modules} pseudo-modules available; reduce the val/test "
+            f"Only {n_modules} modules available; reduce the val/test "
             "fractions or the cells_per_module chunk size."
         )
 
@@ -178,7 +191,7 @@ def cross_validation_folds(
     With ~44 real modules, single-split numbers on ELPV carry several points of
     noise. Cross-validate before claiming one architecture beats another.
     """
-    frame = frame if "module_id" in frame.columns else assign_pseudo_modules(frame)
+    frame = ensure_module_ids(frame)
     labels = frame["label"].to_numpy()
 
     if group_aware:

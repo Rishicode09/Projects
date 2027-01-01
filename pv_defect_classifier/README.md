@@ -259,15 +259,18 @@ minority images often enough that the model memorises them.
 **Splitting is the biggest single lever on the reported number.** Published ELPV
 accuracies vary by more than ten points, and most of that gap is leakage. Cells
 from one module share a wafer batch, an exposure, and often the same crack
-running across neighbours. `labels.csv` does not publish module IDs, but rows are
-ordered module by module, so `data/splits.py` cuts the sequence into contiguous
-pseudo-modules (wafer-type transitions are guaranteed cuts) and keeps each wholly
-inside one subset. On the real dataset this recovers 45 pseudo-modules against 44
-real ones.
+running across neighbours. From release 1.1.0, `labels.csv` publishes each cell's
+real module (44 of them), and `data/splits.py` keeps every module wholly inside
+one subset.
 
-It is an approximation, not a fix — a chunk boundary landing mid-module still
-lets two cells of one real module straddle the split. `make train-leaky` runs the
-random split; the gap between the two is worth reporting.
+Older copies of the dataset have no module IDs. There, rows are still ordered
+module by module, so the code cuts the sequence into contiguous pseudo-modules
+(wafer-type transitions are guaranteed cuts). That is an approximation, not a
+fix — a chunk boundary landing mid-module still lets two cells of one real module
+straddle the split. The training log says which was used; report it.
+
+`make train-leaky` runs the random split; the gap between the two is worth
+reporting.
 
 **Metrics** (`evaluate.py`). Accuracy is near-useless: predicting "functional"
 for everything scores 69%. Model selection uses **average precision**
@@ -426,7 +429,7 @@ src/pvdefect/
   explain.py                Grad-CAM
   data/
     elpv.py                 dataset index, binary thresholding, pos_weight
-    splits.py               pseudo-module leakage-aware splitting
+    splits.py               module-wise, leakage-aware splitting
     dataset.py              torch Dataset
     transforms.py           Albumentations pipelines
   preprocess/
@@ -462,8 +465,8 @@ Roughly in order of research value:
 2. **Annotate boxes properly.** The bootstrap proposals handle inactive regions
    but not hairline cracks. A few hundred hand-drawn crack boxes would make the
    detector — and therefore the measured-area path into the physics — real.
-3. **Get real module IDs** for ELPV (or image your own modules) so the split is
-   genuinely module-wise and the metrics are defensible.
+3. **Re-run the reported metrics on real module IDs** (ELPV 1.1.0 or later), so
+   the split is genuinely module-wise and the metrics are defensible.
 4. **Cross-validate.** `splits.cross_validation_folds` is written and unused.
    With ~44 modules, single-split numbers carry several points of noise.
 5. **Segment rather than detect.** Inactive area is what the physics wants, and a

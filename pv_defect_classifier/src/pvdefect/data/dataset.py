@@ -21,7 +21,7 @@ class ElpvCellDataset(Dataset):
     """Cell crops with binary functional/cracked labels.
 
     ``frame`` is a slice of the index built by :func:`elpv.load_index`, so a
-    dataset always knows which pseudo-module each sample came from — needed when
+    dataset always knows which module each sample came from — needed when
     aggregating predictions back to module level for the physics simulation.
 
     Note the ordering: OpenCV preprocessing runs first and produces the

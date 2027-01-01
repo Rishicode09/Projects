@@ -7,8 +7,14 @@ import pandas as pd
 import pytest
 import torch
 
-from pvdefect.data.elpv import CLASS_NAMES, NUM_CLASSES, positive_weight, snap_to_level
-from pvdefect.data.splits import assign_pseudo_modules, split_by_module
+from pvdefect.data.elpv import (
+    CLASS_NAMES,
+    NUM_CLASSES,
+    load_index,
+    positive_weight,
+    snap_to_level,
+)
+from pvdefect.data.splits import assign_pseudo_modules, ensure_module_ids, split_by_module
 from pvdefect.data.transforms import build_eval_transform, build_train_transform
 from pvdefect.models.classifier import DefectClassifier
 from pvdefect.preprocess.cell_prep import (
@@ -16,6 +22,7 @@ from pvdefect.preprocess.cell_prep import (
     preprocess_cell,
 )
 from pvdefect.preprocess.module_crop import (
+    _inset_quadrilateral,
     crop_module,
     find_module_corners,
     rectify_module,
@@ -74,6 +81,38 @@ def test_module_split_shares_no_module_between_subsets():
     assert not ids["val"] & ids["test"]
     assert sum(len(s) for s in splits.values()) == len(frame)
     assert all(len(subset) > 0 for subset in splits.values())
+
+
+def write_labels(root, rows: list[str]) -> None:
+    (root / "images").mkdir()
+    for row in rows:
+        (root / row.split()[0]).touch()
+    (root / "labels.csv").write_text("\n".join(rows) + "\n")
+
+
+def test_load_index_reads_releases_without_module_ids(tmp_path):
+    write_labels(tmp_path, ["images/a.png 1.0 mono", "images/b.png 0.0 poly"])
+    frame = load_index(tmp_path)
+    assert "module_id" not in frame.columns
+    assert frame["label"].tolist() == [1, 0]
+    assert "module_id" in ensure_module_ids(frame).columns      # estimated
+
+
+def test_load_index_keeps_real_module_ids(tmp_path):
+    """Regression: the fourth column of release 1.1.0 used to shift the others."""
+    write_labels(tmp_path, ["images/a.png 1.0 mono 7", "images/b.png 0.0 mono 9"])
+    frame = load_index(tmp_path)
+    assert frame["path"].tolist() == [tmp_path / "images/a.png", tmp_path / "images/b.png"]
+    assert frame["probability"].tolist() == [1.0, 0.0]
+    assert frame["wafer_type"].tolist() == ["mono", "mono"]
+    # Same wafer type, so the pseudo-module guess would merge these two.
+    assert ensure_module_ids(frame)["module_id"].tolist() == [7, 9]
+
+
+def test_load_index_rejects_an_unknown_layout(tmp_path):
+    write_labels(tmp_path, ["images/a.png 1.0 mono 7 extra"])
+    with pytest.raises(ValueError, match="5 columns"):
+        load_index(tmp_path)
 
 
 def test_positive_weight_exceeds_one_when_cracked_is_minority():
@@ -264,6 +303,30 @@ def test_dark_edge_cells_do_not_shift_the_detected_outline():
     # The laminate starts at (60, 60) by construction; allow a modest margin.
     assert corners[:, 0].min() < 140, "outline shifted right, missing the dark cells"
     assert corners[:, 1].min() < 140, "outline shifted down, missing the dark cells"
+
+
+def test_outline_does_not_spill_into_the_background():
+    """Regression: border cells were cropped with a dark strip, read as damage."""
+    module, _ = realistic_module(dark_edge=False)
+    corners = find_module_corners(module)
+    assert corners is not None
+
+    # By construction the outermost cells start 68 px in (60 margin + 8 gap).
+    height, width = module.shape
+    left, top = corners[[0, 3], 0], corners[[0, 1], 1]
+    right, bottom = width - 1 - corners[[1, 2], 0], height - 1 - corners[[2, 3], 1]
+    for side in (left, top, right, bottom):
+        assert side.min() >= 68 - 5, "outline spills into the background"
+        assert side.max() <= 68, "outline cuts into the cells"
+
+
+def test_outline_on_the_image_border_is_not_moved_inward():
+    quad = np.float32([[0, 0], [199, 0], [199, 99], [0, 99]])
+    assert np.allclose(_inset_quadrilateral(quad, 5, (100, 200)), quad)
+    assert np.allclose(
+        _inset_quadrilateral(quad + 20, 5, (200, 300)),
+        [[25, 25], [214, 25], [214, 114], [25, 114]],
+    )
 
 
 def test_module_corners_are_four_distinct_points():
